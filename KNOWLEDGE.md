@@ -73,12 +73,17 @@ Tags never propagate; the framer moves the input tags inside a frame onto that r
 ## Settings and counters
 
 Each block's header block lists its settings (when a change applies, what a bad value does) and its
-counters. All counters are plain members, read on the block's thread or after the graph stops. A
-settings change on `PpmFramer` resets all its counters and held state. `app/adsb.cpp` prints nSamples,
-nCandidates, nNominations, nAdmitted, nCrcFailed and nShortFormat at exit, with the console's line
-count: `nNominations` low means threshold or rate; `nCrcFailed` high against `nAdmitted` means signal
-quality. `nOverrunDropped` means the sink stopped taking records; `nTailDropped` is the undecided tail at
-the end and at each rate change. Neither is printed.
+counters. Settings live in each block's `Settings` struct: one-value rules are `Limits`, the
+framer's required `profile` and whole-slot `sample_rate` are `checkSettings`, and the state work is
+`applySettings`. A refused value leaves the block as it was. Counters live in `Status`: a host reads
+them with `get("n_samples")`, the block's own thread and a test through `status`. A settings change
+on `PpmFramer` resets all its counters and held state. `app/adsb.cpp` prints n_samples, n_candidates,
+n_nominations, n_admitted, n_crc_failed and n_short_format at exit, with the console's line count:
+`n_nominations` low means threshold or rate; `n_crc_failed` high against `n_admitted` means signal
+quality. `n_overrun_dropped` means the sink stopped taking records; `n_tail_dropped` is the undecided
+tail at the end and at each rate change. Neither is printed. A test sets a block through its
+construction map or `set()` and runs the setup with `check({})` before it drives `processBulk`; it
+never assigns a member of `settings`.
 
 ## Common tasks
 

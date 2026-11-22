@@ -96,7 +96,7 @@ void appendZeros(std::vector<float>& into, std::size_t count) { into.insert(into
  */
 [[nodiscard]] std::vector<std::uint8_t> withParity(std::vector<std::uint8_t> message, std::size_t octets, std::uint64_t addressXor = 0ULL) {
     PpmScanner scanner;
-    scanner.prepare(gr::digital::modeS(), 1UZ);
+    boost::ut::expect(boost::ut::fatal(scanner.prepare(gr::digital::modeS(), 1UZ).has_value()));
     message.resize(octets, std::uint8_t{0});
     const std::uint64_t parity = scanner.remainderOf(std::span<const std::uint8_t>(message)) ^ addressXor;
     message[octets - 3UZ]      = static_cast<std::uint8_t>(parity >> 16U);
@@ -130,7 +130,7 @@ struct Scanned {
 */
 [[nodiscard]] Scanned scan(std::span<const float> data, std::size_t chunk = 0UZ, std::size_t slot = 1UZ, float threshold = 2.F) {
     PpmScanner scanner;
-    scanner.prepare(gr::digital::modeS(), slot);
+    boost::ut::expect(boost::ut::fatal(scanner.prepare(gr::digital::modeS(), slot).has_value()));
     scanner.threshold = threshold;
 
     Scanned           result;
@@ -156,8 +156,7 @@ struct Scanned {
 template<typename TBlock>
 [[nodiscard]] TBlock make(gr::property_map settings) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    boost::ut::expect(block.check({}).has_value());
     block.start();
     return block;
 }
@@ -202,17 +201,17 @@ template<typename T>
     }
     result.held = block._work.size();
 
-    result.samples        = block.nSamples;
-    result.candidates     = block.nCandidates;
-    result.nominations    = block.nNominations;
-    result.admitted       = block.nAdmitted;
-    result.crcFailed      = block.nCrcFailed;
-    result.shortFormat    = block.nShortFormat;
-    result.published      = block.nPublished;
-    result.tagsDropped    = block.nTagsDropped;
-    result.rateRefused    = block.nRateRefused;
-    result.tailDropped    = block.nTailDropped;
-    result.overrunDropped = block.nOverrunDropped;
+    result.samples        = block.status.n_samples;
+    result.candidates     = block.status.n_candidates;
+    result.nominations    = block.status.n_nominations;
+    result.admitted       = block.status.n_admitted;
+    result.crcFailed      = block.status.n_crc_failed;
+    result.shortFormat    = block.status.n_short_format;
+    result.published      = block.status.n_published;
+    result.tagsDropped    = block.status.n_tags_dropped;
+    result.rateRefused    = block.status.n_rate_refused;
+    result.tailDropped    = block.status.n_tail_dropped;
+    result.overrunDropped = block.status.n_overrun_dropped;
     return result;
 }
 
@@ -711,14 +710,10 @@ const boost::ut::suite<"ppm framer"> ppmFramerTests = [] {
 
         for (const float rate : {2.4e6F, 3.0e6F, 0.F}) {
             MagFramer block = MagFramer(modeSSettings(rate));
-            block.settings().init();
-            std::ignore = block.settings().applyStagedParameters();
-            expect(throws([&block] { block.start(); })) << std::format("{} Hz is not an even multiple of 1 MHz", rate);
+            expect(!block.check({}).has_value()) << std::format("{} Hz is not an even multiple of 1 MHz", rate);
         }
         MagFramer bare = MagFramer({{"sample_rate", 2.0e6F}});
-        bare.settings().init();
-        std::ignore = bare.settings().applyStagedParameters();
-        expect(throws([&bare] { bare.start(); })) << "profile is required and has no default";
+        expect(!bare.check({}).has_value()) << "profile is required and has no default";
 
         // a rate tag mid-stream moves the geometry for the samples after it; one that is not a whole slot is refused
         const std::vector<float> first = render(std::span<const std::uint8_t>(anchor), 1UZ);
@@ -841,14 +836,12 @@ const boost::ut::suite<"ppm framer"> ppmFramerTests = [] {
         };
         expect(eq(drive(std::span<const float>(before), 0UZ, {}), 0UZ));
 
-        std::ignore = block.settings().set({{"threshold", 2.5F}});
-        std::ignore = block.settings().activateContext();
-        std::ignore = block.settings().applyStagedParameters();
-        expect(eq(block.threshold.value, 2.5F)) << "the change reached the block, and with it the rebuild";
+        expect(block.set({{"threshold", 2.5F}}).has_value());
+        expect(eq(block.settings.threshold.value, 2.5F)) << "the change reached the block, and with it the rebuild";
 
         expect(fatal(eq(drive(std::span<const float>(after), kLead, std::span<const gr::Tag>(tags)), 1UZ)));
         expect(eq(metaU64(scratch[0UZ], "sample_start"), std::uint64_t{kLead + 36UZ})) << "the first data sample's index in the whole stream";
-        expect(eq(block.nTagsDropped, 0ULL));
+        expect(eq(block.status.n_tags_dropped, 0ULL));
         const auto& events = scratch[0UZ].timing_events.at(0UZ);
         expect(fatal(eq(events.size(), 1UZ))) << "the tag inside the frame attaches";
         expect(eq(events[0UZ].first, std::ptrdiff_t{24}));
@@ -878,8 +871,8 @@ const boost::ut::suite<"ppm framer"> ppmFramerTests = [] {
             base += inSpan.consumed;
         }
 
-        expect(eq(block.nTailDropped, std::uint64_t{37})) << "the undecided remainder is counted by the thread that owns the buffer";
-        expect(eq(block.nTagsDropped, std::uint64_t{1})) << "the tag no frame carried is counted by the thread that owns the list";
+        expect(eq(block.status.n_tail_dropped, std::uint64_t{37})) << "the undecided remainder is counted by the thread that owns the buffer";
+        expect(eq(block.status.n_tags_dropped, std::uint64_t{1})) << "the tag no frame carried is counted by the thread that owns the list";
     };
 
     "with one phase step the samples decide exactly what their magnitudes do"_test = [] {

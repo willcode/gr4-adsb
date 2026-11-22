@@ -435,7 +435,7 @@ int main(int argc, char** argv) {
     const bool endedItself = done.load(std::memory_order_relaxed);
     runner.join();
 
-    std::println(stderr, "adsb: {} samples, {} candidates -> {} nominations -> {} admitted, {} crc failed, {} short; {} lines", framer.nSamples, framer.nCandidates, framer.nNominations, framer.nAdmitted, framer.nCrcFailed, framer.nShortFormat, console.nLines);
+    std::println(stderr, "adsb: {} samples, {} candidates -> {} nominations -> {} admitted, {} crc failed, {} short; {} lines", framer.status.n_samples, framer.status.n_candidates, framer.status.n_nominations, framer.status.n_admitted, framer.status.n_crc_failed, framer.status.n_short_format, console.nLines);
     std::println(stderr, "adsb: {}", endedItself ? "the graph ended on its own" : "stopped before the graph ended");
     return failed.load(std::memory_order_relaxed) ? 1 : 0;
 }

@@ -34,6 +34,8 @@ using gr::Block;
 using gr::DataSet;
 using gr::Doc;
 using gr::InputSpanLike;
+using gr::Limits;
+using gr::Min;
 using gr::OutputSpanLike;
 using gr::PortIn;
 using gr::PortOut;
@@ -57,11 +59,11 @@ GR_REGISTER_BLOCK(adsb::AdsbPrinter)
         still filter on the address or altitude. source_id stays unwritten: the record-metadata vocabulary gives
         it to the receiver, as the operator's name for it.
     contract: table_size bounds the address-to-identification table, the block's only state; when full, the
-        address seen least recently is dropped. A change applies at once and trims the table. Zero throws
-        and keeps the previous size.
-    contract: nLines counts lines published, nNamed lines that carried a bracketed identification, nEvicted
-        addresses dropped from the table. They are plain members: read them on the block's thread or after the
-        graph stops.
+        address seen least recently is dropped. A change applies at the next work call and trims the table.
+        Zero is refused and the previous size stays.
+    contract: n_lines counts lines published, n_named lines that carried a bracketed identification, n_evicted
+        addresses dropped from the table. They are Status values: a host reads them with get(), the block's own
+        thread through status.
     verified-by: qa_AdsbPrinter "each message renders the line its fields describe, and the time comes off the frame"
     verified-by: qa_AdsbPrinter "the name table is bounded, and the address it gives up loses its name"
     verified-by: qa_AdsbPrinter "the text record carries the line, the input's keys and a protocol of its own"
@@ -81,14 +83,22 @@ output, for a run that attaches no consumer.
     PortIn<DataSet<std::uint8_t>, Async>  in;
     PortOut<DataSet<std::uint8_t>, Async> out;
 
-    Annotated<bool, "to_stdout", Doc<"write each line to standard output">, Visible>                  to_stdout{false};
-    Annotated<gr::Size_t, "table_size", Doc<"addresses whose identification is remembered">, Visible> table_size{256U};
+    struct Settings {
+        Annotated<bool, Doc<"write each line to standard output">, Visible>                                  to_stdout{false};
+        Annotated<gr::Size_t, Doc<"addresses whose identification is remembered">, Limits<Min<1U>>, Visible> table_size{256U};
 
-    GR_MAKE_REFLECTABLE(AdsbPrinter, in, out, to_stdout, table_size);
+        GR_MAKE_REFLECTABLE(Settings, to_stdout, table_size);
+    } settings;
 
-    std::uint64_t nLines   = 0ULL;
-    std::uint64_t nNamed   = 0ULL;
-    std::uint64_t nEvicted = 0ULL;
+    struct Status {
+        std::uint64_t n_lines   = 0ULL;
+        std::uint64_t n_named   = 0ULL;
+        std::uint64_t n_evicted = 0ULL;
+
+        GR_MAKE_REFLECTABLE(Status, n_lines, n_named, n_evicted);
+    } status;
+
+    GR_MAKE_REFLECTABLE(AdsbPrinter, in, out, settings, status);
 
     struct Named {
         std::string   callsign{};
@@ -99,24 +109,16 @@ output, for a run that attaches no consumer.
     std::uint64_t                _touch = 0ULL;
     std::size_t                  _bound = 256UZ;
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) { rebuild(); }
-
-    void start() { rebuild(); }
+    void applySettings(const Settings& s) {
+        _bound = static_cast<std::size_t>(s.table_size.value);
+        while (_named.size() > _bound) {
+            evictOldest();
+        }
+    }
 
     void reset() {
         _named.clear();
         _touch = 0ULL;
-    }
-
-    void rebuild() {
-        if (table_size.value == 0U) {
-            table_size.value = static_cast<gr::Size_t>(_bound);
-            throw gr::exception("table_size is zero; a table that remembers no address can name no aircraft");
-        }
-        _bound = static_cast<std::size_t>(table_size.value);
-        while (_named.size() > _bound) {
-            evictOldest();
-        }
     }
 
     [[nodiscard]] work::Status processBulk(InputSpanLike auto& inSpan, OutputSpanLike auto& outSpan) {
@@ -126,7 +128,7 @@ output, for a run that attaches no consumer.
         }
         std::ignore = inSpan.consume(moved);
         outSpan.publish(moved);
-        if (to_stdout.value && moved > 0UZ) {
+        if (settings.to_stdout.value && moved > 0UZ) {
             std::fflush(stdout);
         }
         if (moved == 0UZ) {
@@ -142,8 +144,8 @@ output, for a run that attaches no consumer.
         const property_map  none{};
         const property_map& meta = record.meta_information.empty() ? none : record.meta_information[0UZ];
         const std::string   line = lineOf(record, meta);
-        ++nLines;
-        if (to_stdout.value) {
+        ++status.n_lines;
+        if (settings.to_stdout.value) {
             std::println("{}", line);
         }
 
@@ -186,7 +188,7 @@ output, for a run that attaches no consumer.
          */
         const bool bracket = !identified.empty() && textOf(meta, "adsb_message") != "identification";
         if (bracket) {
-            ++nNamed;
+            ++status.n_named;
         }
         return std::format("{:9.3f}  DF{}  {}  {}{}", seconds, *format, address.empty() ? std::string("------") : address, detailOf(meta), bracket ? std::format("  [{}]", identified) : std::string{});
     }
@@ -268,7 +270,7 @@ output, for a run that attaches no consumer.
         const auto oldest = std::ranges::min_element(_named, {}, [](const auto& entry) { return entry.second.touched; });
         if (oldest != _named.end()) {
             _named.erase(oldest);
-            ++nEvicted;
+            ++status.n_evicted;
         }
     }
 };

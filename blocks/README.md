@@ -116,8 +116,8 @@ knows a reference position can compute the position from them.
 | `pair_seconds` | 10      | greatest age difference between the two halves of a pair |
 | `table_size`   | 256     | aircraft addresses the pairing table holds               |
 
-Counters a consumer may read at any time: `nFrames`, `nDecoded`, `nPositions`, `nPairsExpired`,
-`nUnchecked`, `nEvicted`.
+Counters a host reads with `get()` at any time: `n_frames`, `n_decoded`, `n_positions`,
+`n_pairs_expired`, `n_unchecked`, `n_evicted`.
 
 ## `AdsbPrinter`
 

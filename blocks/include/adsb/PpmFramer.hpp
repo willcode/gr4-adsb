@@ -10,6 +10,7 @@
 #include <expected>
 #include <format>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -36,8 +37,12 @@ using gr::Block;
 using gr::DataSet;
 using gr::Doc;
 using gr::InputSpanLike;
+using gr::Limits;
+using gr::Max;
+using gr::Min;
 using gr::NoTagPropagation;
 using gr::OutputSpanLike;
+using gr::Over;
 using gr::PortIn;
 using gr::PortOut;
 using gr::property_map;
@@ -78,28 +83,26 @@ GR_REGISTER_BLOCK(adsb::PpmFramer, [T], [ float, std::complex<float> ])
         on either instantiation.
     contract: an input tag that falls inside a published frame's span, preamble included, becomes a timing event
         on its record, at an index relative to sample_start (negative on the preamble). Every other tag is
-        counted in nTagsDropped. The block propagates no tags itself.
+        counted in n_tags_dropped. The block propagates no tags itself.
     contract: the rate must be an even integer multiple of 1 MHz, so a half-microsecond slot is a whole number of
         samples. A sample-rate tag (detail::rateTagKey()) of such a value replaces the rate from its sample on; any
-        other float value is counted in nRateRefused and the previous rate stands, and a tag whose value is not a
-        float is ignored.
-        start() throws on an empty profile or a bad sample_rate setting.
+        other float value is counted in n_rate_refused and the previous rate stands, and a tag whose value is not a
+        float is ignored. checkSettings refuses a sample_rate setting of any other value, and a profile other than
+        mode_s; both are required, so a block given neither is not ready.
     contract: by default only admitted long frames (remainder zero) are published. emit_unchecked adds long frames
         with a nonzero remainder; emit_short adds short frames, which carry no self-checking parity.
-    contract: any settings change, and reset(), rebuilds the scanner and clears the held samples, held tags,
-        sequence and every counter. A bad threshold, phase_steps, coarse_ratio or profile throws. After start(), a
-        sample_rate that is not a whole slot, or an empty profile, is kept without effect: the previous rate and
-        framing stay.
+    contract: every batch of settings changes, start() and reset() rebuild the scanner and clear the held samples,
+        held tags, sequence and every counter. A refused value leaves the settings and the scanner as they were.
     contract: after a rebuild the next call takes the working buffer's index from the stream, so sample_start
         and tag positions stay absolute across a settings change.
     verified-by: qa_PpmFramer "a settings change mid-stream keeps sample_start and tags on the stream's index"
-    contract: the counters are complete after every processBulk() call. nSamples counts samples consumed;
-        nCandidates positions that passed the coarse test; nNominations positions that passed threshold;
-        nAdmitted, nCrcFailed and nShortFormat the scanner's outcomes; nPublished records produced, also while
-        out is unconnected; nTagsDropped tags in no published frame, those still held included; nRateRefused the
-        refused rate tags; nTailDropped samples whose window never completed, those still held included;
-        nOverrunDropped samples dropped at the working buffer's bound. They are plain members: read them on the
-        block's thread or after the graph stops.
+    contract: the counters are complete after every processBulk() call. n_samples counts samples consumed;
+        n_candidates positions that passed the coarse test; n_nominations positions that passed threshold;
+        n_admitted, n_crc_failed and n_short_format the scanner's outcomes; n_published records produced, also while
+        out is unconnected; n_tags_dropped tags in no published frame, those still held included; n_rate_refused the
+        refused rate tags; n_tail_dropped samples whose window never completed, those still held included;
+        n_overrun_dropped samples dropped at the working buffer's bound. They are Status values: a host reads them
+        with get(), the block's own thread through status.
     verified-by: qa_PpmFramer "the anchor decodes identically at every chunking"
     verified-by: qa_PpmFramer "an admitted frame contains its own window and a refused one yields a sample"
     verified-by: qa_PpmFramer "the rate sets the slot width, and a rate that is not a whole slot is refused"
@@ -147,28 +150,36 @@ that bound are dropped and counted, oldest first.
     PortIn<T>                             in;
     PortOut<DataSet<std::uint8_t>, Async> out;
 
-    Annotated<float, "sample_rate", Unit<"Hz">, Doc<"required input sample rate, an even integer multiple of 1 MHz">, Visible>  sample_rate = 0.F;
-    Annotated<std::string, "profile", Doc<"required pulse-position framing; 'mode_s'">, Visible>                                profile{};
-    Annotated<float, "threshold", Doc<"nomination ratio, least pulse slot to greatest gap slot; above one">, Visible>           threshold      = 2.F;
-    Annotated<gr::Size_t, "phase_steps", Doc<"sub-sample offsets per candidate; complex instantiation only">, Visible>          phase_steps    = 8U;
-    Annotated<float, "coarse_ratio", Doc<"threshold fraction for the integer-position test, in (0, 1]; complex only">, Visible> coarse_ratio   = 0.5F;
-    Annotated<bool, "emit_short", Doc<"publish short-format nominations">>                                                      emit_short     = false;
-    Annotated<bool, "emit_unchecked", Doc<"publish long frames whose remainder is nonzero">>                                    emit_unchecked = false;
-    Annotated<std::string, "frame_label", Doc<"frame label written under the record's trigger_name key">>                       frame_label    = std::string("mode_s");
+    struct Settings {
+        Annotated<float, Unit<"Hz">, Doc<"required input sample rate, an even integer multiple of 1 MHz">, Visible>                   sample_rate = 0.F;
+        Annotated<std::string, Doc<"required pulse-position framing; 'mode_s'">, Visible>                                             profile{};
+        Annotated<float, Doc<"nomination ratio, least pulse slot to greatest gap slot">, Limits<Over<1.F>>, Visible>                  threshold      = 2.F;
+        Annotated<gr::Size_t, Doc<"sub-sample offsets per candidate; complex instantiation only">, Limits<Min<1U>>, Visible>          phase_steps    = 8U;
+        Annotated<float, Doc<"threshold fraction for the integer-position test; complex only">, Limits<Over<0.F>, Max<1.F>>, Visible> coarse_ratio   = 0.5F;
+        Annotated<bool, Doc<"publish short-format nominations">>                                                                      emit_short     = false;
+        Annotated<bool, Doc<"publish long frames whose remainder is nonzero">>                                                        emit_unchecked = false;
+        Annotated<std::string, Doc<"frame label written under the record's trigger_name key">>                                        frame_label    = std::string("mode_s");
 
-    GR_MAKE_REFLECTABLE(PpmFramer, in, out, sample_rate, profile, threshold, phase_steps, coarse_ratio, emit_short, emit_unchecked, frame_label);
+        GR_MAKE_REFLECTABLE(Settings, sample_rate, profile, threshold, phase_steps, coarse_ratio, emit_short, emit_unchecked, frame_label);
+    } settings;
 
-    std::uint64_t nSamples        = 0ULL;
-    std::uint64_t nCandidates     = 0ULL;
-    std::uint64_t nNominations    = 0ULL;
-    std::uint64_t nAdmitted       = 0ULL;
-    std::uint64_t nCrcFailed      = 0ULL;
-    std::uint64_t nShortFormat    = 0ULL;
-    std::uint64_t nPublished      = 0ULL;
-    std::uint64_t nTagsDropped    = 0ULL;
-    std::uint64_t nRateRefused    = 0ULL;
-    std::uint64_t nTailDropped    = 0ULL;
-    std::uint64_t nOverrunDropped = 0ULL;
+    struct Status {
+        std::uint64_t n_samples         = 0ULL;
+        std::uint64_t n_candidates      = 0ULL;
+        std::uint64_t n_nominations     = 0ULL;
+        std::uint64_t n_admitted        = 0ULL;
+        std::uint64_t n_crc_failed      = 0ULL;
+        std::uint64_t n_short_format    = 0ULL;
+        std::uint64_t n_published       = 0ULL;
+        std::uint64_t n_tags_dropped    = 0ULL;
+        std::uint64_t n_rate_refused    = 0ULL;
+        std::uint64_t n_tail_dropped    = 0ULL;
+        std::uint64_t n_overrun_dropped = 0ULL;
+
+        GR_MAKE_REFLECTABLE(Status, n_samples, n_candidates, n_nominations, n_admitted, n_crc_failed, n_short_format, n_published, n_tags_dropped, n_rate_refused, n_tail_dropped, n_overrun_dropped);
+    } status;
+
+    GR_MAKE_REFLECTABLE(PpmFramer, in, out, settings, status);
 
     /*| role: an input tag held until no later frame can contain it.
         frame: at is the absolute input index; used is set once a published frame's span carried it.
@@ -191,7 +202,7 @@ that bound are dropped and counted, oldest first.
     */
     static constexpr std::size_t kPendingCap = 4096UZ;
     /*| invariant: after each call the working buffer holds at most one window plus kWorkReserve samples; past that
-            the oldest are dropped (nOverrunDropped). start() reserves that much; a span arriving on a full buffer,
+            the oldest are dropped (n_overrun_dropped). start() reserves that much; a span arriving on a full buffer,
             or a rate raised by a tag, grows it once.
         verified-by: qa_PpmFramer "the working buffer is bounded when the sink stops taking records"
     */
@@ -218,16 +229,27 @@ that bound are dropped and counted, oldest first.
     std::uint64_t            _tailBanked = 0ULL;
     std::uint64_t            _tagsBanked = 0ULL;
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) { rebuild(); }
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        if (s.profile.value != std::string_view("mode_s")) {
+            return gr::Refused(s.profile, "must be 'mode_s'; the setting is required");
+        }
+        if (slotsFor(s.sample_rate.value) == 0UZ) {
+            return gr::Refused(s.sample_rate, "must be an even integer multiple of 1 MHz");
+        }
+        return std::nullopt;
+    }
+
+    /*| contract: checkSettings admits only framings the kernel takes; a kernel refusal fails sample_rate, and in
+            start() or reset() it throws.
+    */
+    void applySettings(const Settings& s) {
+        if (std::expected<void, gr::Error> built = rebuild(s); !built) {
+            this->fail(s.sample_rate, built.error().message);
+        }
+    }
 
     void start() {
-        if (profile.value.empty()) {
-            throw gr::exception("profile is required and has no default; 'mode_s' is the one defined");
-        }
-        if (slotsFor(sample_rate.value) == 0UZ) {
-            throw gr::exception(std::format("sample_rate must be an even integer multiple of 1 MHz, got {} Hz", sample_rate.value));
-        }
-        rebuild();
+        rebuildOrThrow();
         _work.reserve(_scanner.phasedWindowSamples() + kWorkReserve);
         if constexpr (kAligns) {
             _mags.reserve(_scanner.phasedWindowSamples() + kWorkReserve);
@@ -235,44 +257,40 @@ that bound are dropped and counted, oldest first.
         _pending.reserve(kPendingCap);
     }
 
-    void reset() { rebuild(); }
+    void reset() { rebuildOrThrow(); }
 
-    void rebuild() {
-        if (!profile.value.empty() && profile.value != std::string_view("mode_s")) {
-            throw gr::exception(std::format("profile must be 'mode_s', got '{}'", profile.value));
+    void rebuildOrThrow() {
+        if (std::expected<void, gr::Error> built = rebuild(settings); !built) {
+            throw gr::exception(built.error().message);
         }
-        if (threshold <= 1.F) {
-            throw gr::exception(std::format("threshold is the ratio of the least pulse slot to the greatest gap and must exceed one, got {}", threshold));
-        }
-        if (phase_steps == 0U) {
-            throw gr::exception(std::format("phase_steps is the number of sub-sample offsets a candidate is tested at and must be at least one, got {}", phase_steps.value));
-        }
-        if (!(coarse_ratio > 0.F) || coarse_ratio > 1.F) {
-            throw gr::exception(std::format("coarse_ratio scales the threshold the coarse test admits a candidate at and must lie in (0, 1], got {}", coarse_ratio));
+    }
+
+    /*| contract: prepares a new kernel first and commits it and the reset state last, so a refusal leaves the
+            block as it ran.
+    */
+    [[nodiscard]] std::expected<void, gr::Error> rebuild(const Settings& s) {
+        gr::digital::PpmScanner next{};
+        arm(next, s);
+        const gr::digital::PpmConfig framing = gr::digital::modeS();
+        const std::size_t            slot    = slotsFor(s.sample_rate.value);
+        if (std::expected<void, gr::Error> prepared = next.prepare(framing, slot); !prepared) {
+            return prepared;
         }
 
+        _scanner = std::move(next);
+        _framing = framing;
+        _slot    = slot;
+        _rate    = s.sample_rate.value;
         _work.clear();
         _mags.clear();
         _pending.clear();
-        _workStart = 0UZ;
-        _anchor    = true;
-        _sequence  = 0ULL;
-        nSamples = nCandidates = nNominations = nAdmitted = nCrcFailed = nShortFormat = nPublished = 0ULL;
-        nTagsDropped = nRateRefused = nTailDropped = nOverrunDropped = 0ULL;
+        _workStart  = 0UZ;
+        _anchor     = true;
+        _sequence   = 0ULL;
+        status      = Status{};
         _tailBanked = _tagsBanked = 0ULL;
         _retired                  = gr::digital::PpmCounters{};
-
-        if (profile.value.empty()) {
-            return;
-        }
-        _framing               = gr::digital::modeS();
-        const std::size_t slot = slotsFor(sample_rate.value);
-        arm();
-        if (slot != 0UZ) {
-            _slot = slot;
-            _rate = sample_rate.value;
-            _scanner.prepare(_framing, slot);
-        }
+        return {};
     }
 
     /*| contract: puts the nomination settings onto the kernel; call before prepare(), which sizes the
@@ -280,10 +298,10 @@ that bound are dropped and counted, oldest first.
         why: a magnitude stream has nothing to interpolate, so the float instantiation searches one offset, the
             integer positions.
     */
-    void arm() {
-        _scanner.threshold   = threshold;
-        _scanner.phaseSteps  = kAligns ? static_cast<std::size_t>(phase_steps.value) : 1UZ;
-        _scanner.coarseRatio = kAligns ? coarse_ratio.value : 1.F;
+    static void arm(gr::digital::PpmScanner& scanner, const Settings& s) {
+        scanner.threshold   = s.threshold.value;
+        scanner.phaseSteps  = kAligns ? static_cast<std::size_t>(s.phase_steps.value) : 1UZ;
+        scanner.coarseRatio = kAligns ? s.coarse_ratio.value : 1.F;
     }
 
     [[nodiscard]] work::Status processBulk(InputSpanLike auto& inSpan, OutputSpanLike auto& outSpan) {
@@ -327,9 +345,9 @@ that bound are dropped and counted, oldest first.
 
         std::size_t onOut = 0UZ;
         const auto  sink  = [&](const gr::digital::PpmFrame& frame) {
-            const bool publish = frame.admitted()                                                           //
-                                 || (frame.outcome == gr::digital::PpmOutcome::CrcFailed && emit_unchecked) //
-                                 || (frame.outcome == gr::digital::PpmOutcome::ShortFormat && emit_short);
+            const bool publish = frame.admitted()                                                                    //
+                                 || (frame.outcome == gr::digital::PpmOutcome::CrcFailed && settings.emit_unchecked) //
+                                 || (frame.outcome == gr::digital::PpmOutcome::ShortFormat && settings.emit_short);
             if (!publish || onOut >= room) {
                 return;
             }
@@ -338,7 +356,7 @@ that bound are dropped and counted, oldest first.
                 outSpan[onOut] = std::move(record);
             }
             ++onOut;
-            ++nPublished;
+            ++status.n_published;
         };
 
         /*| contract: one pass over the undecided samples plus arriving, in slices small enough that the sink
@@ -387,7 +405,7 @@ that bound are dropped and counted, oldest first.
             const std::size_t capacity = window + kWorkReserve;
             if (_work.size() - base > capacity) {
                 const std::size_t excess = _work.size() - base - capacity;
-                nOverrunDropped += excess;
+                status.n_overrun_dropped += excess;
                 base += excess;
             }
             _work.erase(_work.begin(), _work.begin() + static_cast<std::ptrdiff_t>(base));
@@ -422,7 +440,7 @@ that bound are dropped and counted, oldest first.
             }
             const std::size_t slot = slotsFor(*value);
             if (slot == 0UZ) {
-                ++nRateRefused;
+                ++status.n_rate_refused;
                 continue;
             }
             if (*value == _rate) {
@@ -433,7 +451,7 @@ that bound are dropped and counted, oldest first.
             }
             cut = tag.at;
             /*| contract: a rate change splits the stream at the tag's sample. Held samples before it can be
-                    decided under neither rate and go to nTailDropped.
+                    decided under neither rate and go to n_tail_dropped.
             */
             _tailBanked += _work.size();
             _work.clear();
@@ -446,24 +464,26 @@ that bound are dropped and counted, oldest first.
             _retired.admitted += _scanner.counters.admitted;
             _retired.crcFailed += _scanner.counters.crcFailed;
             _retired.shortFormat += _scanner.counters.shortFormat;
-            arm();
-            _scanner.prepare(_framing, slot);
+            arm(_scanner, settings);
+            if (std::expected<void, gr::Error> prepared = _scanner.prepare(_framing, slot); !prepared) {
+                return fail(std::move(prepared.error()));
+            }
             prunePending(_workStart);
         }
         if (auto scanned = scan(items.subspan(cut)); !scanned) {
             return fail(std::move(scanned.error()));
         }
 
-        nSamples += inSpan.size();
-        nCandidates  = _retired.candidates + _scanner.counters.candidates;
-        nNominations = _retired.nominations + _scanner.counters.nominations;
-        nAdmitted    = _retired.admitted + _scanner.counters.admitted;
-        nCrcFailed   = _retired.crcFailed + _scanner.counters.crcFailed;
-        nShortFormat = _retired.shortFormat + _scanner.counters.shortFormat;
+        status.n_samples += inSpan.size();
+        status.n_candidates   = _retired.candidates + _scanner.counters.candidates;
+        status.n_nominations  = _retired.nominations + _scanner.counters.nominations;
+        status.n_admitted     = _retired.admitted + _scanner.counters.admitted;
+        status.n_crc_failed   = _retired.crcFailed + _scanner.counters.crcFailed;
+        status.n_short_format = _retired.shortFormat + _scanner.counters.shortFormat;
         /*| frame: the drop counts include what is still held, as if the stream ended here.
          */
-        nTailDropped = _tailBanked + std::uint64_t{_work.size()};
-        nTagsDropped = _tagsBanked + static_cast<std::uint64_t>(std::ranges::count(_pending, false, &Pending::used));
+        status.n_tail_dropped = _tailBanked + std::uint64_t{_work.size()};
+        status.n_tags_dropped = _tagsBanked + static_cast<std::uint64_t>(std::ranges::count(_pending, false, &Pending::used));
 
         const std::size_t consumed = inSpan.size();
         std::ignore                = inSpan.consume(consumed);
@@ -490,8 +510,8 @@ that bound are dropped and counted, oldest first.
         record.timestamp = 0;
 
         property_map& meta = record.meta_information[0UZ];
-        meta.insert_or_assign(property_map::key_type("trigger_name"), pmt::Value(std::string_view(frame_label.value)));
-        meta.insert_or_assign(property_map::key_type("protocol"), pmt::Value(std::string_view(profile.value)));
+        meta.insert_or_assign(property_map::key_type("trigger_name"), pmt::Value(std::string_view(settings.frame_label.value)));
+        meta.insert_or_assign(property_map::key_type("protocol"), pmt::Value(std::string_view(settings.profile.value)));
         meta.insert_or_assign(property_map::key_type("sample_start"), pmt::Value(static_cast<std::uint64_t>(start)));
         meta.insert_or_assign(property_map::key_type("sequence"), pmt::Value(_sequence));
         meta.insert_or_assign(property_map::key_type("sample_rate"), pmt::Value(_rate));

@@ -116,9 +116,7 @@ struct Decoded {
 
 [[nodiscard]] Decoded decode(std::vector<Record> records, gr::property_map settings = {}) {
     ModeSDecode block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
-    block.start();
+    boost::ut::expect(block.check({}).has_value());
 
     std::vector<Record> room(records.size());
     InputSpan<Record>   inSpan{std::span<const Record>(records)};
@@ -127,12 +125,12 @@ struct Decoded {
 
     Decoded result;
     result.records.assign(room.begin(), room.begin() + static_cast<std::ptrdiff_t>(outSpan.count));
-    result.frames       = block.nFrames;
-    result.decoded      = block.nDecoded;
-    result.positions    = block.nPositions;
-    result.pairsExpired = block.nPairsExpired;
-    result.unchecked    = block.nUnchecked;
-    result.evicted      = block.nEvicted;
+    result.frames       = block.status.n_frames;
+    result.decoded      = block.status.n_decoded;
+    result.positions    = block.status.n_positions;
+    result.pairsExpired = block.status.n_pairs_expired;
+    result.unchecked    = block.status.n_unchecked;
+    result.evicted      = block.status.n_evicted;
     return result;
 }
 
@@ -522,20 +520,14 @@ const boost::ut::suite<"adsb"> modeSTests = [] {
         const std::array<std::pair<std::string_view, gr::pmt::Value>, 3UZ> kRefused{{{"pair_seconds", gr::pmt::Value(0.f)}, {"pair_seconds", gr::pmt::Value(std::numeric_limits<float>::quiet_NaN())}, {"table_size", gr::pmt::Value(gr::Size_t{0})}}};
         for (const auto& [key, value] : kRefused) {
             ModeSDecode block;
-            block.settings().init();
-            std::ignore = block.settings().applyStagedParameters();
-            bool threw  = false;
-            try {
-                std::ignore = block.settings().set(gr::property_map{{gr::property_map::key_type(key), value}});
-                std::ignore = block.settings().activateContext();
-                std::ignore = block.settings().applyStagedParameters();
-            } catch (const gr::exception& error) {
-                threw = true;
-                expect(that % (std::string(error.message).find(std::string(key)) != std::string::npos)) << key;
+            expect(block.check({}).has_value());
+            const auto refused = block.set(gr::property_map{{gr::property_map::key_type(key), value}});
+            expect(!refused.has_value()) << key;
+            if (!refused.has_value()) {
+                expect(std::ranges::any_of(refused.error(), [key](const gr::settings::Rejection& entry) { return std::string_view(entry.key) == key; })) << key;
             }
-            expect(threw) << key;
-            expect(block.pair_seconds.value > 0.f) << key;
-            expect(gt(block.table_size.value, gr::Size_t{0})) << key;
+            expect(block.settings.pair_seconds.value > 0.f) << key;
+            expect(gt(block.settings.table_size.value, gr::Size_t{0})) << key;
         }
     };
 

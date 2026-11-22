@@ -90,9 +90,7 @@ struct Printed {
 
 [[nodiscard]] Printed print(std::vector<Record> records, gr::property_map settings = {}) {
     ModeSDecode decoder;
-    decoder.settings().init();
-    std::ignore = decoder.settings().applyStagedParameters();
-    decoder.start();
+    boost::ut::expect(decoder.check({}).has_value());
 
     std::vector<Record> decoded(records.size());
     InputSpan<Record>   decoderIn{std::span<const Record>(records)};
@@ -101,9 +99,7 @@ struct Printed {
     decoded.resize(decoderOut.count);
 
     AdsbPrinter printer(std::move(settings));
-    printer.settings().init();
-    std::ignore = printer.settings().applyStagedParameters();
-    printer.start();
+    boost::ut::expect(printer.check({}).has_value());
 
     std::vector<Record> rendered(decoded.size());
     InputSpan<Record>   printerIn{std::span<const Record>(decoded)};
@@ -115,8 +111,8 @@ struct Printed {
     for (const Record& record : result.records) {
         result.lines.emplace_back(record.signal_values.begin(), record.signal_values.end());
     }
-    result.named   = printer.nNamed;
-    result.evicted = printer.nEvicted;
+    result.named   = printer.status.n_named;
+    result.evicted = printer.status.n_evicted;
     return result;
 }
 
@@ -226,9 +222,7 @@ const boost::ut::suite<"adsb-printer"> printerTests = [] {
 
     "an empty span says so rather than reporting progress it did not make"_test = [] {
         AdsbPrinter printer;
-        printer.settings().init();
-        std::ignore = printer.settings().applyStagedParameters();
-        printer.start();
+        boost::ut::expect(printer.check({}).has_value());
 
         std::vector<Record> none;
         std::vector<Record> room(4UZ);
@@ -236,7 +230,7 @@ const boost::ut::suite<"adsb-printer"> printerTests = [] {
         OutputSpan<Record>  outSpan{std::span<Record>(room)};
         expect(printer.processBulk(inSpan, outSpan) == gr::work::Status::INSUFFICIENT_INPUT_ITEMS);
         expect(eq(outSpan.count, 0UZ));
-        expect(!printer.to_stdout.value) << "a block in a graph writes to its port, not to a terminal, unless asked";
+        expect(!printer.settings.to_stdout.value) << "a block in a graph writes to its port, not to a terminal, unless asked";
     };
 };
 

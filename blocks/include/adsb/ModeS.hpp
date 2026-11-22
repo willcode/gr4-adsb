@@ -41,7 +41,10 @@ using gr::Block;
 using gr::DataSet;
 using gr::Doc;
 using gr::InputSpanLike;
+using gr::Limits;
+using gr::Min;
 using gr::OutputSpanLike;
+using gr::Over;
 using gr::PortIn;
 using gr::PortOut;
 using gr::property_map;
@@ -270,21 +273,22 @@ GR_REGISTER_BLOCK(adsb::ModeSDecode)
         input's metadata carries through, with this block's keys written over it.
     contract: a frame is decoded only when crc_ok is true; the framer writes crc_ok on long frames alone. Otherwise
         it crosses undecoded with protocol mode_s/short (no crc_ok: a short-format nomination) or mode_s/unchecked
-        (crc_ok false), and nUnchecked counts it.
+        (crc_ok false), and n_unchecked counts it.
     contract: protocol, general to specific: mode_s/adsb on a decoded extended squitter (formats 17, 18), mode_s
         on any other decoded frame. mode_s_format is rewritten from the octets; mode_s_icao is written on formats
         17 and 18; DF11 also announces its address but is a short frame and never reaches the decode. Extended
         squitters add adsb_type_code, adsb_message and that message's adsb_* fields.
     contract: a position needs an even and an odd half from one address. table_size bounds the per-address table of
-        halves; when full, the address seen least recently is dropped (nEvicted). A pair whose halves are more than
-        pair_seconds apart is refused (nPairsExpired). Every airborne position frame carries its own encoded half
-        under adsb_cpr_*, resolved or not; a resolved pair adds adsb_latitude and adsb_longitude (nPositions). A half
+        halves; when full, the address seen least recently is dropped (n_evicted). A pair whose halves are more than
+        pair_seconds apart is refused (n_pairs_expired). Every airborne position frame carries its own encoded half
+        under adsb_cpr_*, resolved or not; a resolved pair adds adsb_latitude and adsb_longitude (n_positions). A half
         pairs only on a record carrying sample_start and sample_rate (detail::timeOf); without them it is
         published unpaired and uncounted.
-    contract: a change to pair_seconds or table_size applies at once. A pair_seconds that is not finite and positive,
-        or a table_size of zero, throws and keeps the previous value.
-    contract: nFrames counts records in, nDecoded records decoded. The counters are plain members: read them on the
-        block's thread or after the graph stops.
+    contract: a change to pair_seconds or table_size applies at the block's next work call, or at once on a block no
+        graph holds. A pair_seconds that is not finite and positive, or a table_size of zero, is refused and the
+        previous value stays.
+    contract: n_frames counts records in, n_decoded records decoded. The counters are Status values: a host reads them
+        with get(), the block's own thread through status.
     verified-by: qa_ModeSDecode "an identification message names the aircraft, and the format is read from the octets not the key"
     verified-by: qa_ModeSDecode "a frame the parity did not vouch for crosses undecoded, and the next one decodes"
     verified-by: qa_ModeSDecode "a half with no complement names no position, and a pair older than the limit is refused"
@@ -312,17 +316,25 @@ frame's octets, so a record crosses a process whole.
     PortIn<DataSet<std::uint8_t>, Async>  in;
     PortOut<DataSet<std::uint8_t>, Async> out;
 
-    Annotated<float, "pair_seconds", Unit<"s">, Doc<"greatest age difference within a position pair">, Visible> pair_seconds{10.f};
-    Annotated<gr::Size_t, "table_size", Doc<"aircraft addresses the pairing table holds">, Visible>             table_size{256U};
+    struct Settings {
+        Annotated<float, Unit<"s">, Doc<"greatest age difference within a position pair">, Limits<Over<0.f>>, Visible> pair_seconds{10.f};
+        Annotated<gr::Size_t, Doc<"aircraft addresses the pairing table holds">, Limits<Min<1U>>, Visible>             table_size{256U};
 
-    GR_MAKE_REFLECTABLE(ModeSDecode, in, out, pair_seconds, table_size);
+        GR_MAKE_REFLECTABLE(Settings, pair_seconds, table_size);
+    } settings;
 
-    std::uint64_t nFrames       = 0ULL;
-    std::uint64_t nDecoded      = 0ULL;
-    std::uint64_t nPositions    = 0ULL;
-    std::uint64_t nPairsExpired = 0ULL;
-    std::uint64_t nUnchecked    = 0ULL;
-    std::uint64_t nEvicted      = 0ULL;
+    struct Status {
+        std::uint64_t n_frames        = 0ULL;
+        std::uint64_t n_decoded       = 0ULL;
+        std::uint64_t n_positions     = 0ULL;
+        std::uint64_t n_pairs_expired = 0ULL;
+        std::uint64_t n_unchecked     = 0ULL;
+        std::uint64_t n_evicted       = 0ULL;
+
+        GR_MAKE_REFLECTABLE(Status, n_frames, n_decoded, n_positions, n_pairs_expired, n_unchecked, n_evicted);
+    } status;
+
+    GR_MAKE_REFLECTABLE(ModeSDecode, in, out, settings, status);
 
     struct Aircraft {
         detail::CprHalf even{};
@@ -335,30 +347,17 @@ frame's octets, so a record crosses a process whole.
     float                             _pair  = 10.f;
     std::size_t                       _bound = 256UZ;
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) { rebuild(); }
-
-    void start() { rebuild(); }
+    void applySettings(const Settings& s) {
+        _pair  = s.pair_seconds.value;
+        _bound = static_cast<std::size_t>(s.table_size.value);
+        while (_aircraft.size() > _bound) {
+            evictOldest();
+        }
+    }
 
     void reset() {
         _aircraft.clear();
         _touch = 0ULL;
-    }
-
-    void rebuild() {
-        if (!std::isfinite(pair_seconds.value) || pair_seconds.value <= 0.f) {
-            const float rejected = pair_seconds.value;
-            pair_seconds.value   = _pair;
-            throw gr::exception(std::format("pair_seconds is {}; it must be finite and greater than zero", rejected));
-        }
-        if (table_size.value == 0U) {
-            table_size.value = static_cast<gr::Size_t>(_bound);
-            throw gr::exception("table_size is zero; a pairing table that holds no aircraft can resolve no position");
-        }
-        _pair  = pair_seconds.value;
-        _bound = static_cast<std::size_t>(table_size.value);
-        while (_aircraft.size() > _bound) {
-            evictOldest();
-        }
     }
 
     [[nodiscard]] work::Status processBulk(InputSpanLike auto& inSpan, OutputSpanLike auto& outSpan) {
@@ -375,7 +374,7 @@ frame's octets, so a record crosses a process whole.
     }
 
     [[nodiscard]] DataSet<std::uint8_t> decode(const DataSet<std::uint8_t>& record) {
-        ++nFrames;
+        ++status.n_frames;
 
         DataSet<std::uint8_t> made;
         made.signal_values = record.signal_values;
@@ -395,14 +394,14 @@ frame's octets, so a record crosses a process whole.
 
         const std::optional<bool> checked = detail::read<bool>(meta, "crc_ok");
         if (!checked.has_value() || !*checked) {
-            ++nUnchecked;
+            ++status.n_unchecked;
             meta.insert_or_assign(property_map::key_type("protocol"), pmt::Value(std::string(checked.has_value() ? "mode_s/unchecked" : "mode_s/short")));
             return made;
         }
 
         const std::span<const std::uint8_t> frame          = std::span<const std::uint8_t>(made.signal_values);
         const std::uint32_t                 downlinkFormat = detail::field(frame, 1UZ, 5UZ);
-        ++nDecoded;
+        ++status.n_decoded;
         meta.insert_or_assign(property_map::key_type("mode_s_format"), pmt::Value(gr::Size_t{downlinkFormat}));
         if (detail::announcesAddress(downlinkFormat)) {
             meta.insert_or_assign(property_map::key_type("mode_s_icao"), pmt::Value(std::format("{:06X}", detail::field(frame, 9UZ, 24UZ))));
@@ -473,11 +472,11 @@ frame's octets, so a record crosses a process whole.
             return;
         }
         if (std::abs(state.even.at - state.odd.at) > static_cast<double>(_pair)) {
-            ++nPairsExpired;
+            ++status.n_pairs_expired;
             return;
         }
         if (const auto position = detail::globalPosition(state.even, state.odd); position.has_value()) {
-            ++nPositions;
+            ++status.n_positions;
             meta.insert_or_assign(property_map::key_type("adsb_latitude"), pmt::Value(position->first));
             meta.insert_or_assign(property_map::key_type("adsb_longitude"), pmt::Value(position->second));
         }
@@ -543,7 +542,7 @@ frame's octets, so a record crosses a process whole.
         const auto oldest = std::ranges::min_element(_aircraft, {}, [](const auto& entry) { return entry.second.touched; });
         if (oldest != _aircraft.end()) {
             _aircraft.erase(oldest);
-            ++nEvicted;
+            ++status.n_evicted;
         }
     }
 };

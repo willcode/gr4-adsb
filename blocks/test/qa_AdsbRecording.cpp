@@ -138,8 +138,8 @@ int main() {
 
     const std::vector<std::string> lines = sink._lines;
     std::println("[record] {} at 2 MS/s: {} samples, {} nominations, {} admitted, {} crc failed, {} short format", //
-        kCapture, framer.nSamples, framer.nNominations, framer.nAdmitted, framer.nCrcFailed, framer.nShortFormat);
-    std::println("[record] decoder: {} frames, {} decoded, {} positions; printer: {} lines", decoder.nFrames, decoder.nDecoded, decoder.nPositions, printer.nLines);
+        kCapture, framer.status.n_samples, framer.status.n_nominations, framer.status.n_admitted, framer.status.n_crc_failed, framer.status.n_short_format);
+    std::println("[record] decoder: {} frames, {} decoded, {} positions; printer: {} lines", decoder.status.n_frames, decoder.status.n_decoded, decoder.status.n_positions, printer.status.n_lines);
     for (const std::string& line : lines) {
         std::println("[record] {}", line);
     }
@@ -171,8 +171,8 @@ int main() {
             passed = false;
         }
     }
-    if (decoder.nDecoded != kExpected.size() || decoder.nUnchecked != 0ULL) {
-        std::println(stderr, "the decoder read {} frames and refused {}; the framer publishes only admitted frames here", decoder.nDecoded, decoder.nUnchecked);
+    if (decoder.status.n_decoded != kExpected.size() || decoder.status.n_unchecked != 0ULL) {
+        std::println(stderr, "the decoder read {} frames and refused {}; the framer publishes only admitted frames here", decoder.status.n_decoded, decoder.status.n_unchecked);
         passed = false;
     }
     return passed ? 0 : 1;

@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <print>
@@ -33,6 +34,16 @@ constexpr std::string_view kCapture = "ADSB_20260812_182544_1090000000_2000000_c
         batch.
 */
 constexpr std::size_t kBatch = 1UZ << 16U;
+
+/*| contract: prepares scanner for Mode S at one sample a slot, 2 MS/s. The kernel refuses no such framing; a refusal
+        ends the run with status 1.
+*/
+void prepareModeS(gr::digital::PpmScanner& scanner) {
+    if (const std::expected<void, gr::Error> prepared = scanner.prepare(gr::digital::modeS(), 1UZ); !prepared) {
+        std::println(stderr, "the scanner refused the Mode S framing: {}", prepared.error().message);
+        std::exit(1);
+    }
+}
 
 /*| role: what one pass over the capture at one threshold found.
  */
@@ -59,7 +70,7 @@ struct Sweep {
 [[nodiscard]] const std::set<std::uint64_t>& nearMisses() {
     static const std::set<std::uint64_t> table = [] {
         gr::digital::PpmScanner scanner;
-        scanner.prepare(gr::digital::modeS(), 1UZ);
+        prepareModeS(scanner);
         constexpr std::size_t      kBits = 112UZ;
         std::vector<std::uint64_t> single(kBits);
         for (std::size_t bit = 0UZ; bit < kBits; ++bit) {
@@ -86,7 +97,7 @@ struct Sweep {
     }
 
     gr::digital::PpmScanner scanner;
-    scanner.prepare(gr::digital::modeS(), 1UZ); // 2 MS/s is one sample a half-microsecond slot
+    prepareModeS(scanner); // 2 MS/s is one sample a half-microsecond slot
     scanner.threshold = threshold;
 
     Sweep                     result;

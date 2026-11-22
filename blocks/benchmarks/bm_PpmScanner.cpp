@@ -5,7 +5,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <expected>
 #include <format>
+#include <print>
 #include <span>
 #include <string>
 #include <vector>
@@ -76,7 +79,10 @@ struct Rng {
 
 [[nodiscard]] PpmScanner scannerAt(std::size_t slot) {
     PpmScanner scanner;
-    scanner.prepare(gr::digital::modeS(), slot);
+    if (const std::expected<void, gr::Error> prepared = scanner.prepare(gr::digital::modeS(), slot); !prepared) {
+        std::println(stderr, "the scanner refused the Mode S framing: {}", prepared.error().message);
+        std::exit(1);
+    }
     return scanner;
 }
 
