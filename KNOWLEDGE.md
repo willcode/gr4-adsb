@@ -23,7 +23,7 @@ as a block library) and one console program. GNU Radio 4 has no ADS-B family; th
 | `graphs/*.yaml`                        | the same chain as graph files: capture, hackrf, rtl out to ZeroMQ; printer in |
 | `tools/adsb_listen.py`                 | reads the ZeroMQ packets without GNU Radio (pyzmq)                            |
 | `tools/adsb_control.py`                | runs a graph file as a control-plane session over REST                        |
-| `blocks/test/qa_*.cpp`                 | one suite per block, two recording suites, the label suite                    |
+| `blocks/test/qa_*.cpp`                 | one suite per block, a recording suite, the label suite                        |
 | `blocks/benchmarks/bm_PpmScanner.cpp`  | scanner throughput on noise and on the anchor frame                           |
 
 ## The chain
@@ -90,9 +90,7 @@ never assigns a member of `settings`.
 - **Decode another ME message.** `ModeS.hpp`: add its name to `detail::messageOf`, a branch in
   `readExtendedSquitter` writing `adsb_*` keys, the reader beside the others. `AdsbPrinter.hpp`:
   a branch in `detailOf`. Tests: a case in `qa_ModeSDecode.cpp` built from the standard's bit numbers
-  with `Frame::put`, a line case in `qa_AdsbPrinter.cpp`, and the new keys in the boundary case's typed lists
-  (`kStringKeys`, `kSizeKeys`, `kDoubleKeys`, `kIntegerKeys`) so they are checked across the packet
-  encoder; a bool key has no list (`adsb_altitude_q` is in none), so add one with the key.
+  with `Frame::put`, and a line case in `qa_AdsbPrinter.cpp`.
 - **Change the rate rule or the framing.** `PpmFramer::slotsFor` is the one rate rule; the program's
   command-line check calls it. The framing constants live in core's `Ppm.hpp`, not here.
 - **Add a front end.** A graph file in `graphs/` (copy `adsb-hackrf.yaml`) or a branch in
@@ -100,8 +98,8 @@ never assigns a member of `settings`.
 - **Build and test.** CMake against a GNU Radio 4 install on `CMAKE_PREFIX_PATH`; `BUILD_TESTING` (CTest,
   default on) and Boost.UT (an installed `ut` package or `-DGR_BOOST_UT_INCLUDE_DIR`) build the suites,
   which are skipped at configure without Boost.UT; `ctest` runs every suite. `GR4_RECORDINGS_DIR` points
-  the two `recording` suites at the capture
-  `ADSB_20260812_182544_1090000000_2000000_cs16.sigmf-data`; without it they exit 77 and count as skipped. `qa_AdsbLabels` builds only where the core supports block labels.
+  the `recording` suite at the capture
+  `ADSB_20260812_182544_1090000000_2000000_cs16.sigmf-data`; without it the suite exits 77 and counts as skipped. `qa_AdsbLabels` builds only where the core supports block labels.
 
 ## Invariants and traps
 

@@ -293,8 +293,6 @@ GR_REGISTER_BLOCK(adsb::ModeSDecode)
     verified-by: qa_ModeSDecode "a frame the parity did not vouch for crosses undecoded, and the next one decodes"
     verified-by: qa_ModeSDecode "a half with no complement names no position, and a pair older than the limit is refused"
     verified-by: qa_ModeSDecode "the pairing table is bounded, and the address it gives up is the one least recently seen"
-    verified-by: qa_ModeSDecode "a setting outside its range is refused by name and leaves the block at the value it had"
-    verified-by: qa_ModeSDecode "every decoded field survives the record to packet boundary and the metadata encoder, at its own type"
 */
 struct ModeSDecode : Block<ModeSDecode> {
     using Description = Doc<R""(

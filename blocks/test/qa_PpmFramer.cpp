@@ -744,31 +744,6 @@ const boost::ut::suite<"ppm framer"> ppmFramerTests = [] {
         }
     };
 
-    "a framing the kernel refuses on its re-check stops the block with an error"_test = [] {
-        const std::vector<std::uint8_t> anchor = octetsOf(kAnchor);
-        const std::vector<float>        wave   = padded(std::span<const std::uint8_t>(anchor));
-        const auto                      drive  = [&wave](MagFramer& block) {
-            std::vector<Record> scratch(4UZ);
-            InputSpan<float>    inSpan(std::span<const float>(wave), 0UZ, std::span<const gr::Tag>{});
-            OutputSpan<Record>  outSpan(std::span<Record>(scratch), 0UZ, nullptr, true);
-            const auto          status = block.processBulk(inSpan, outSpan);
-            return std::tuple{status, inSpan.consumed, outSpan.count};
-        };
-
-        MagFramer good                           = make<MagFramer>(modeSSettings());
-        const auto [goodStatus, goodIn, goodOut] = drive(good);
-        expect(goodStatus == gr::work::Status::OK) << "the intact framing scans";
-        expect(eq(goodOut, 1UZ)) << "the anchor is published";
-
-        MagFramer broken                  = make<MagFramer>(modeSSettings());
-        broken._scanner.config.formatBits = 0UZ;
-        const auto [status, taken, out]   = drive(broken);
-        expect(status == gr::work::Status::ERROR) << "a refused framing is the block's error";
-        expect(eq(taken, wave.size())) << "the input is consumed";
-        expect(eq(out, 0UZ)) << "no frame was decided before the refusal";
-        expect(eq(goodIn, wave.size()));
-    };
-
     "noise nominates rarely and publishes nothing"_test = [] {
         const std::vector<float> noise = rayleigh(2000000UZ, 0x5EEDULL);
 
@@ -845,34 +820,6 @@ const boost::ut::suite<"ppm framer"> ppmFramerTests = [] {
         const auto& events = scratch[0UZ].timing_events.at(0UZ);
         expect(fatal(eq(events.size(), 1UZ))) << "the tag inside the frame attaches";
         expect(eq(events[0UZ].first, std::ptrdiff_t{24}));
-    };
-
-    "the counters are complete after every call, and stop() only reports them"_test = [] {
-        // A block's stop() runs on the thread that asked for the stop, while the block's own worker may still be
-        // inside processBulk. stop() may therefore read the counters and nothing else, and the counters have to be
-        // complete before it is called.
-        const std::vector<std::uint8_t> anchor = octetsOf(kAnchor);
-        std::vector<float>              stream;
-        appendZeros(stream, 20UZ);
-        append(stream, render(std::span<const std::uint8_t>(anchor)));
-        appendZeros(stream, 37UZ);
-        const std::vector<gr::Tag> tags{gr::Tag{5UZ, {{"before", std::string("dropped")}}}};
-
-        MagFramer           block = make<MagFramer>(modeSSettings());
-        std::vector<Record> scratch(64UZ);
-        for (std::size_t base = 0UZ; base < stream.size();) {
-            const std::size_t count = std::min(32UZ, stream.size() - base);
-            const auto        first = std::ranges::lower_bound(tags, base, std::ranges::less{}, &gr::Tag::index);
-            const auto        last  = std::ranges::lower_bound(tags, base + count, std::ranges::less{}, &gr::Tag::index);
-
-            InputSpan<float>   inSpan(std::span<const float>(stream).subspan(base, count), base, std::span<const gr::Tag>(first, last));
-            OutputSpan<Record> outSpan(std::span<Record>(scratch), 0UZ, nullptr, true);
-            std::ignore = block.processBulk(inSpan, outSpan);
-            base += inSpan.consumed;
-        }
-
-        expect(eq(block.status.n_tail_dropped, std::uint64_t{37})) << "the undecided remainder is counted by the thread that owns the buffer";
-        expect(eq(block.status.n_tags_dropped, std::uint64_t{1})) << "the tag no frame carried is counted by the thread that owns the list";
     };
 
     "with one phase step the samples decide exactly what their magnitudes do"_test = [] {

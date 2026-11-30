@@ -107,7 +107,6 @@ GR_REGISTER_BLOCK(adsb::PpmFramer, [T], [ float, std::complex<float> ])
     verified-by: qa_PpmFramer "an admitted frame contains its own window and a refused one yields a sample"
     verified-by: qa_PpmFramer "the rate sets the slot width, and a rate that is not a whole slot is refused"
     verified-by: qa_PpmFramer "tags inside a frame become timing events, and the rest are counted dropped"
-    verified-by: qa_PpmFramer "the counters are complete after every call, and stop() only reports them"
     verified-by: qa_PpmFramer "a frame that falls between two samples"
 */
 template<typename T>
@@ -418,7 +417,6 @@ that bound are dropped and counted, oldest first.
         };
         /*| contract: a framing the kernel refuses on its re-check stops the block with ERROR and an error message;
                 the records already built are published.
-            verified-by: qa_PpmFramer "a framing the kernel refuses on its re-check stops the block with an error"
         */
         const auto fail = [&](gr::Error error) {
             this->emitErrorMessage("processBulk", std::move(error));

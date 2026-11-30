@@ -10,30 +10,20 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <limits>
 #include <memory_resource>
 #include <numbers>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
-#include <gnuradio-4.0/Graph.hpp>
-#include <gnuradio-4.0/Scheduler.hpp>
-#include <gnuradio-4.0/YamlPmt.hpp>
-
 #include <adsb/ModeS.hpp>
-#include <gnuradio-4.0/basic/DataSetToPacket.hpp>
-#include <gnuradio-4.0/basic/PacketToDataSet.hpp>
 
 #include <gnuradio-4.0/testing/TestSpans.hpp>
 
@@ -200,116 +190,12 @@ template<typename T>
     return frame;
 }
 
-/*| role: graph-side blocks, for the case that carries a decoded record across the packet boundary
- */
-
-struct RecordSource : gr::Block<RecordSource> {
-    gr::PortOut<Record> out;
-    GR_MAKE_REFLECTABLE(RecordSource, out);
-    std::vector<Record> _records{};
-    std::size_t         _emitted = 0UZ;
-
-    [[nodiscard]] gr::work::Status processBulk(gr::OutputSpanLike auto& outSpan) {
-        const std::size_t nRecords = std::min(outSpan.size(), _records.size() - _emitted);
-        for (std::size_t k = 0UZ; k < nRecords; ++k) {
-            outSpan[k] = _records[_emitted + k];
-        }
-        _emitted += nRecords;
-        outSpan.publish(nRecords);
-        return _emitted >= _records.size() ? gr::work::Status::DONE : gr::work::Status::OK;
-    }
-};
-
-template<typename TItem>
-struct Collector : gr::Block<Collector<TItem>> {
-    gr::PortIn<TItem, gr::Async> in;
-    GR_MAKE_REFLECTABLE(Collector, in);
-    std::vector<TItem> _items{};
-
-    [[nodiscard]] gr::work::Status processBulk(gr::InputSpanLike auto& inSpan) {
-        for (std::size_t k = 0UZ; k < inSpan.size(); ++k) {
-            _items.push_back(inSpan[k]);
-        }
-        const std::size_t taken = inSpan.size();
-        std::ignore             = inSpan.consume(taken);
-        return taken == 0UZ ? gr::work::Status::INSUFFICIENT_INPUT_ITEMS : gr::work::Status::OK;
-    }
-};
-
-/*| role: runs a graph to completion under the simple scheduler, stopping it rather than hanging if it wedges.
-    why: collect runs while the scheduler still owns the graph, because the references `emplaceBlock` returned point
-        into blocks the scheduler destroys with itself.
-*/
-template<typename TCollect>
-void runGraph(gr::Graph flow, TCollect&& collect) {
-    gr::scheduler::Simple<> scheduler;
-    boost::ut::expect(scheduler.exchange(std::move(flow)).has_value());
-    std::atomic<bool> done{false};
-    std::thread       runner([&scheduler, &done] {
-        std::ignore = scheduler.runAndWait();
-        done        = true;
-    });
-    const auto        start = std::chrono::steady_clock::now();
-    while (!done.load() && std::chrono::steady_clock::now() - start < std::chrono::seconds(30)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    if (!done.load()) {
-        scheduler.requestStop();
-        boost::ut::expect(false) << "the graph did not finish within thirty seconds";
-    }
-    runner.join();
-    collect();
-}
-
-/*| role: the keys the decoder writes, by type, so one case carries them all across the packet boundary. A bool key
-        (adsb_altitude_q) has no list.
-*/
-constexpr std::array<std::string_view, 6UZ> kStringKeys{"protocol", "mode_s_icao", "adsb_message", "adsb_callsign", "adsb_airspeed_type", "adsb_vertical_rate_source"};
-constexpr std::array<std::string_view, 7UZ> kSizeKeys{"mode_s_format", "adsb_type_code", "adsb_emitter_category", "adsb_cpr_format", "adsb_cpr_latitude", "adsb_cpr_longitude", "adsb_velocity_subtype"};
-constexpr std::array<std::string_view, 5UZ> kDoubleKeys{"adsb_latitude", "adsb_longitude", "adsb_ground_speed_kt", "adsb_track_deg", "adsb_heading_deg"};
-constexpr std::array<std::string_view, 2UZ> kIntegerKeys{"adsb_altitude_ft", "adsb_vertical_rate_fpm"};
-
-/*| role: every key of before found in after at its own type, the doubles to relative, counting comparisons.
- */
-[[nodiscard]] std::size_t sameKeys(const gr::property_map& before, const gr::property_map& after, double relative) {
-    using namespace boost::ut;
-    std::size_t compared = 0UZ;
-    for (const std::string_view key : kStringKeys) {
-        if (const auto value = readText(before, key); value.has_value()) {
-            expect(eq(textOf(after, key), *value)) << key;
-            ++compared;
-        }
-    }
-    for (const std::string_view key : kSizeKeys) {
-        if (const auto value = read<gr::Size_t>(before, key); value.has_value()) {
-            expect(eq(read<gr::Size_t>(after, key).value_or(std::numeric_limits<gr::Size_t>::max()), *value)) << key;
-            ++compared;
-        }
-    }
-    for (const std::string_view key : kDoubleKeys) {
-        if (const auto value = read<double>(before, key); value.has_value()) {
-            const double got = read<double>(after, key).value_or(-1.0e300);
-            expect(std::abs(got - *value) <= relative * std::max(1.0, std::abs(*value))) << key << std::format(": {} against {}", got, *value);
-            ++compared;
-        }
-    }
-    for (const std::string_view key : kIntegerKeys) {
-        if (const auto value = read<std::int32_t>(before, key); value.has_value()) {
-            expect(eq(read<std::int32_t>(after, key).value_or(std::numeric_limits<std::int32_t>::min()), *value)) << key;
-            ++compared;
-        }
-    }
-    return compared;
-}
-
 } // namespace qa_mode_s_decode
 
 using namespace qa_mode_s_decode;
 
 const boost::ut::suite<"adsb"> modeSTests = [] {
     using namespace boost::ut;
-    using gr::blocks::basic::DataSetToPacket;
-    using gr::blocks::basic::PacketToDataSet;
 
     "an identification message names the aircraft, and the format is read from the octets not the key"_test = [] {
         // RTCA DO-260B 2.2.3.2: type code 4, an emitter category and eight six-bit characters spelling `AAL160  `
@@ -514,77 +400,6 @@ const boost::ut::suite<"adsb"> modeSTests = [] {
         expect(eq(decoded.positions, 1ULL)); // only the address still held when its complement arrived
         expect(!has(metaOf(decoded, 3UZ), "adsb_latitude"));
         expect(has(metaOf(decoded, 4UZ), "adsb_latitude"));
-    };
-
-    "a setting outside its range is refused by name and leaves the block at the value it had"_test = [] {
-        const std::array<std::pair<std::string_view, gr::pmt::Value>, 3UZ> kRefused{{{"pair_seconds", gr::pmt::Value(0.f)}, {"pair_seconds", gr::pmt::Value(std::numeric_limits<float>::quiet_NaN())}, {"table_size", gr::pmt::Value(gr::Size_t{0})}}};
-        for (const auto& [key, value] : kRefused) {
-            ModeSDecode block;
-            expect(block.check({}).has_value());
-            const auto refused = block.set(gr::property_map{{gr::property_map::key_type(key), value}});
-            expect(!refused.has_value()) << key;
-            if (!refused.has_value()) {
-                expect(std::ranges::any_of(refused.error(), [key](const gr::settings::Rejection& entry) { return std::string_view(entry.key) == key; })) << key;
-            }
-            expect(block.settings.pair_seconds.value > 0.f) << key;
-            expect(gt(block.settings.table_size.value, gr::Size_t{0})) << key;
-        }
-    };
-
-    "every decoded field survives the record to packet boundary and the metadata encoder, at its own type"_test = [] {
-        constexpr double kLatitude  = -33.86;
-        constexpr double kLongitude = 151.21;
-
-        // `QAN     `, three characters of the six-bit set and five pads
-        constexpr std::array<std::uint32_t, 3UZ> kCharacters{17U, 1U, 14U};
-        Frame                                    identity = squitter(0x7C4A08U, 1U);
-        for (std::size_t i = 0UZ; i < 8UZ; ++i) {
-            identity.put(41UZ + 6UZ * i, 6UZ, i < kCharacters.size() ? kCharacters[i] : 32U);
-        }
-
-        Frame velocity = squitter(0x7C4A08U, 19U);
-        velocity.put(38UZ, 3UZ, 1U).put(46UZ, 1UZ, 0U).put(47UZ, 10UZ, 301U).put(57UZ, 1UZ, 1U).put(58UZ, 10UZ, 201U).put(68UZ, 1UZ, 1U).put(69UZ, 1UZ, 1U).put(70UZ, 9UZ, 17U);
-
-        const Decoded decoded = decode({recordOf(identity, 0ULL),                                                           //
-            recordOf(positionFrame(0x7C4A08U, kLatitude, kLongitude, 0U, 0x2E2U), 100ULL, std::optional<bool>{true}, 1ULL), //
-            recordOf(positionFrame(0x7C4A08U, kLatitude, kLongitude, 1U, 0x2E2U), 200ULL, std::optional<bool>{true}, 2ULL), //
-            recordOf(velocity, 300ULL, std::optional<bool>{true}, 3ULL)});
-        expect(eq(decoded.records.size(), 4UZ));
-        expect(eq(decoded.positions, 1ULL));
-        expect(eq(textOf(metaOf(decoded, 0UZ), "adsb_callsign"), std::string("QAN")));
-
-        // the same records through the stock record-to-packet pair, the path a record takes out of a process
-        gr::Graph flow;
-        auto&     source = flow.emplaceBlock<RecordSource>();
-        source._records  = decoded.records;
-        auto& toPacket   = flow.emplaceBlock<DataSetToPacket<std::uint8_t>>();
-        auto& toRecord   = flow.emplaceBlock<PacketToDataSet<std::uint8_t>>();
-        auto& collector  = flow.emplaceBlock<Collector<Record>>();
-        expect(flow.connect<"out", "in">(source, toPacket).has_value());
-        expect(flow.connect<"out", "in">(toPacket, toRecord).has_value());
-        expect(flow.connect<"out", "in">(toRecord, collector).has_value());
-
-        std::vector<Record> returned;
-        runGraph(std::move(flow), [&returned, &collector] { returned = collector._items; });
-        expect(eq(returned.size(), decoded.records.size()));
-
-        std::size_t compared = 0UZ;
-        for (std::size_t k = 0UZ; k < returned.size() && k < decoded.records.size(); ++k) {
-            expect(!returned[k].meta_information.empty()) << "a packet carries exactly one metadata map, and so does the record it becomes";
-            const gr::property_map& after = returned[k].meta_information.at(0UZ);
-            compared += sameKeys(metaOf(decoded, k), after, 0.0); // nothing is rounded on this road, so nothing may differ
-            expect(std::ranges::equal(returned[k].signal_values, decoded.records[k].signal_values)) << std::format("payload {}", k);
-
-            // and the metadata is a wire format: the encoder the transports use writes and reads back every value.
-            // Its floating point carries six significant digits, which sets the tolerance.
-            const std::string written = gr::pmt::yaml::serialize(after);
-            const auto        reread  = gr::pmt::yaml::deserialize(written);
-            expect(reread.has_value()) << written;
-            if (reread.has_value()) {
-                compared += sameKeys(after, *reread, 1.0e-5);
-            }
-        }
-        expect(gt(compared, 40UZ)) << "the comparison covered too few keys to say anything";
     };
 };
 

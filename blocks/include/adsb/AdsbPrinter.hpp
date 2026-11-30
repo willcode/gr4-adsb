@@ -132,9 +132,7 @@ output, for a run that attaches no consumer.
             std::fflush(stdout);
         }
         if (moved == 0UZ) {
-            /*| trap: returning OK with nothing consumed or published reads to the scheduler as a stalled block.
-                verified-by: qa_AdsbPrinter "an empty span says so rather than reporting progress it did not make"
-            */
+            /*| trap: returning OK with nothing consumed or published reads to the scheduler as a stalled block. */
             return outSpan.size() == 0UZ ? work::Status::INSUFFICIENT_OUTPUT_ITEMS : work::Status::INSUFFICIENT_INPUT_ITEMS;
         }
         return work::Status::OK;

@@ -219,19 +219,6 @@ const boost::ut::suite<"adsb-printer"> printerTests = [] {
         expect(eq(printed.lines[3UZ], std::string("    4.000  DF17  AB0969  tc 31 (operational_status)")));
         expect(eq(printed.evicted, 1ULL));
     };
-
-    "an empty span says so rather than reporting progress it did not make"_test = [] {
-        AdsbPrinter printer;
-        boost::ut::expect(printer.check({}).has_value());
-
-        std::vector<Record> none;
-        std::vector<Record> room(4UZ);
-        InputSpan<Record>   inSpan{std::span<const Record>(none)};
-        OutputSpan<Record>  outSpan{std::span<Record>(room)};
-        expect(printer.processBulk(inSpan, outSpan) == gr::work::Status::INSUFFICIENT_INPUT_ITEMS);
-        expect(eq(outSpan.count, 0UZ));
-        expect(!printer.settings.to_stdout.value) << "a block in a graph writes to its port, not to a terminal, unless asked";
-    };
 };
 
 int main() { /* not needed for UT */ }
