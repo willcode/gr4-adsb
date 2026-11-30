@@ -155,5 +155,4 @@ magnitude streams built from the standard's preamble and chip timing.
 
 `test/qa_AdsbRecording` replays a recorded 1090 MHz capture from `GR4_RECORDINGS_DIR` through
 the chain from a file source to the printer, checking the three lines the capture decodes to. It
-carries the label `recording` and reports a skip when the capture is absent. `test/qa_AdsbLabels`, built where
-the core has block labels, checks the key, the family and the role each block registers.
+carries the label `recording` and reports a skip when the capture is absent.

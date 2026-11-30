@@ -399,9 +399,6 @@ Without the capture the recording test reports a skip. It carries the label `rec
 `ctest --test-dir build -LE recording` leaves it out. The application and `ConsoleSink` stay
 uncovered by the tests: a replay with `adsb --file` checks those end to end.
 
-Where the core has block labels, `qa_AdsbLabels` checks the registry key, the family and the role
-of each block.
-
 ## Layout
 
 `blocks/` holds the three ADS-B blocks: the headers under `include/adsb/`, one test beside each
