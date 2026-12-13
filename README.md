@@ -403,7 +403,7 @@ uncovered by the tests: a replay with `adsb --file` checks those end to end.
 
 `blocks/` holds the three ADS-B blocks: the headers under `include/adsb/`, one test beside each
 and the recording test in `test/`, and the pulse-position scanner's benchmark in
-`benchmarks/`. The headers are compiled
+`benchmarks/`, built under `-DGR4ADSB_BENCHMARKS=ON`. The headers are compiled
 twice: into the block library, whose generated units register the blocks under their keys, and into
 whatever names the type directly.
 

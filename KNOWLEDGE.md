@@ -100,6 +100,7 @@ never assigns a member of `settings`.
   which are skipped at configure without Boost.UT; `ctest` runs every suite. `GR4_RECORDINGS_DIR` points
   the `recording` suite at the capture
   `ADSB_20260812_182544_1090000000_2000000_cs16.sigmf-data`; without it the suite exits 77 and counts as skipped.
+  `GR4ADSB_BENCHMARKS` (default off) builds `bm_PpmScanner`.
 
 ## Invariants and traps
 

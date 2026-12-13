@@ -14,6 +14,7 @@ include(GNUInstallDirs)
 include(CTest)
 
 option(GR4ADSB_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
+option(GR4ADSB_BENCHMARKS "Build the pulse-position scanner benchmark, bm_PpmScanner" OFF)
 
 # The directory holding the recorded capture the two recording tests read. An empty or absent directory is not an error:
 # each test prints the path it wanted and exits 77, which CTest registers as a skip.
