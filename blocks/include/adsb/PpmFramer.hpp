@@ -97,7 +97,7 @@ GR_REGISTER_BLOCK(adsb::PpmFramer, [T], [ float, std::complex<float> ])
     verified-by: qa_PpmFramer "a settings change mid-stream keeps sample_start and tags on the stream's index"
     contract: the counters are complete after every processBulk() call. n_samples counts samples consumed;
         n_candidates positions that passed the coarse test; n_nominations positions that passed threshold;
-        n_admitted, n_crc_failed and n_short_format the scanner's outcomes; n_published records published;
+        n_admitted, n_crc_failed and n_short_format the scanner's outcomes; n_published records written to out;
         n_tags_dropped tags in no published frame, those still held included; n_rate_refused the
         refused rate tags; n_tail_dropped samples whose window never completed, those still held included;
         n_overrun_dropped samples dropped at the working buffer's bound. They are Status values: a host reads them
