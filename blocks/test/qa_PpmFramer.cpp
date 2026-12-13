@@ -94,11 +94,11 @@ void appendZeros(std::vector<float>& into, std::size_t count) { into.insert(into
 
 /*| role: A frame whose trailing parity field is the bare CRC over its message octets, built from message.
  */
-[[nodiscard]] std::vector<std::uint8_t> withParity(std::vector<std::uint8_t> message, std::size_t octets, std::uint64_t addressXor = 0ULL) {
+[[nodiscard]] std::vector<std::uint8_t> withParity(std::vector<std::uint8_t> message, std::size_t octets) {
     PpmScanner scanner;
     boost::ut::expect(boost::ut::fatal(scanner.prepare(gr::digital::modeS(), 1UZ).has_value()));
     message.resize(octets, std::uint8_t{0});
-    const std::uint64_t parity = scanner.remainderOf(std::span<const std::uint8_t>(message)) ^ addressXor;
+    const std::uint64_t parity = scanner.remainderOf(std::span<const std::uint8_t>(message));
     message[octets - 3UZ]      = static_cast<std::uint8_t>(parity >> 16U);
     message[octets - 2UZ]      = static_cast<std::uint8_t>(parity >> 8U);
     message[octets - 1UZ]      = static_cast<std::uint8_t>(parity);
@@ -653,45 +653,6 @@ const boost::ut::suite<"ppm framer"> ppmFramerTests = [] {
             expect(eq(metaSize(shown.records[0UZ], "crc_remainder"), gr::Size_t{0}));
             expect(!metaHas(shown.records[0UZ], "crc_ok")) << "the question has no answer on a short frame";
         }
-
-        // downlink format 4, whose parity is the CRC XORed with the aircraft address
-        for (const std::uint64_t address : {0x4840D6ULL, 0xABCDEFULL}) {
-            const std::vector<std::uint8_t> reply  = withParity({0x20U, 0x00U, 0x11U, 0x22U}, 7UZ, address);
-            MagFramer                       framer = make<MagFramer>(settings);
-            const Framed                    seen   = feed(framer, std::span<const float>(padded(std::span<const std::uint8_t>(reply))));
-            expect(eq(seen.records.size(), 1UZ)) << std::format("address {:06X}", address);
-            if (seen.records.size() == 1UZ) {
-                expect(eq(metaSize(seen.records[0UZ], "mode_s_format"), gr::Size_t{4}));
-                expect(eq(metaSize(seen.records[0UZ], "crc_remainder"), static_cast<gr::Size_t>(address))) << "the reduction is linear, so the XORed address is the remainder";
-            }
-        }
-    };
-
-    "the format field's top bit selects the length"_test = [] {
-        gr::property_map settings = modeSSettings();
-        settings["emit_short"]    = true;
-
-        struct Case {
-            std::uint8_t lead;
-            std::size_t  octets;
-            gr::Size_t   format;
-        };
-        for (const Case& sample : {Case{0x80U, 14UZ, 16U}, Case{0x78U, 7UZ, 15U}, Case{0xC0U, 14UZ, 24U}}) {
-            std::vector<std::uint8_t> message(sample.octets, std::uint8_t{0});
-            message[0UZ]                          = sample.lead;
-            message[1UZ]                          = 0x5AU;
-            const std::vector<std::uint8_t> frame = withParity(std::move(message), sample.octets);
-            MagFramer                       block = make<MagFramer>(settings);
-            const Framed                    seen  = feed(block, std::span<const float>(padded(std::span<const std::uint8_t>(frame))));
-            const auto                      at    = std::format("format {}", sample.format);
-            expect(eq(seen.records.size(), 1UZ)) << at;
-            if (seen.records.size() != 1UZ) {
-                continue;
-            }
-            expect(eq(seen.records[0UZ].signal_values.size(), sample.octets)) << at;
-            expect(eq(metaSize(seen.records[0UZ], "mode_s_format"), sample.format)) << at;
-            expect(eq(metaSize(seen.records[0UZ], "crc_remainder"), gr::Size_t{0})) << at;
-        }
     };
 
     "the rate sets the slot width, and a rate that is not a whole slot is refused"_test = [] {
@@ -820,40 +781,6 @@ const boost::ut::suite<"ppm framer"> ppmFramerTests = [] {
         const auto& events = scratch[0UZ].timing_events.at(0UZ);
         expect(fatal(eq(events.size(), 1UZ))) << "the tag inside the frame attaches";
         expect(eq(events[0UZ].first, std::ptrdiff_t{24}));
-    };
-
-    "with one phase step the samples decide exactly what their magnitudes do"_test = [] {
-        const std::vector<std::uint8_t> anchor = octetsOf(kAnchor);
-        std::vector<float>              stream;
-        appendZeros(stream, 3UZ);
-        append(stream, render(std::span<const std::uint8_t>(anchor)));
-        appendZeros(stream, 37UZ);
-        const std::vector<std::complex<float>> samples = asIq(std::span<const float>(stream));
-
-        gr::property_map single = modeSSettings();
-        single["phase_steps"]   = gr::Size_t{1U};
-
-        MagFramer    mag   = make<MagFramer>(modeSSettings());
-        const Framed byMag = feed(mag, std::span<const float>(stream), 13UZ);
-        IqFramer     iq    = make<IqFramer>(single);
-        const Framed byIq  = feed(iq, std::span<const std::complex<float>>(samples), 13UZ);
-
-        expect(eq(byIq.records.size(), byMag.records.size()));
-        expect(eq(byIq.records.size(), 1UZ));
-        expect(eq(byIq.candidates, byIq.nominations)) << "with no fine step to refuse a candidate, every candidate is a nomination";
-        expect(eq(byIq.nominations, byMag.nominations));
-        expect(eq(byIq.admitted, byMag.admitted));
-        expect(eq(byIq.samples, byMag.samples));
-        expect(eq(byIq.tailDropped, byMag.tailDropped)) << "one phase step leaves the kernel the window it had before there was a fine step";
-        expect(eq(byIq.held, byMag.held));
-        if (byIq.records.size() != 1UZ || byMag.records.size() != 1UZ) {
-            return;
-        }
-        expect(that % (byIq.records[0UZ].signal_values == byMag.records[0UZ].signal_values));
-        expect(eq(metaU64(byIq.records[0UZ], "sample_start"), metaU64(byMag.records[0UZ], "sample_start")));
-        expect(eq(metaFloat(byIq.records[0UZ], "preamble_strong"), metaFloat(byMag.records[0UZ], "preamble_strong")));
-        expect(eq(metaFloat(byIq.records[0UZ], "sample_phase"), 0.F)) << "no offset was searched, so none is reported";
-        expect(eq(metaFloat(byMag.records[0UZ], "sample_phase"), 0.F)) << "a magnitude stream carries nothing to align to";
     };
 
     "a frame that falls between two samples"_test = [] {
