@@ -518,25 +518,19 @@ const boost::ut::suite<"ppm framer"> ppmFramerTests = [] {
         appendZeros(stream, 80UZ);
 
         const std::vector<Record> records = scheduled(stream, modeSSettings());
-        expect(eq(records.size(), 5UZ)) << "every published frame is a bare-CRC extended squitter";
+        // every published frame is a bare-CRC extended squitter, whose sample_start is its first data bit's first
+        // sample and whose protocol is the framing it was read under
+        std::string differs;
         for (std::size_t k = 0UZ; k < std::min(records.size(), starts.size()); ++k) {
             const Record& record = records[k];
-            const auto    at     = std::format("frame {}", k);
-            expect(that % (record.signal_values == octetsOf(kPublished[k]))) << at;
-            expect(that % (record.signal_names == std::vector<std::string>{"payload"})) << at;
-            expect(eq(static_cast<std::size_t>(record.extents.at(0)), 14UZ)) << at;
-            expect(eq(record.timestamp, std::int64_t{0})) << at;
-            expect(eq(metaString(record, "trigger_name"), std::string("mode_s"))) << at;
-            expect(eq(metaString(record, "protocol"), std::string("mode_s"))) << at << ": the framing the record was read under";
-            expect(eq(metaSize(record, "mode_s_format"), gr::Size_t{17})) << at;
-            expect(eq(metaSize(record, "crc_remainder"), gr::Size_t{0})) << at;
-            expect(metaBool(record, "crc_ok")) << at;
-            expect(eq(metaU64(record, "sample_start"), starts[k] + 16UZ)) << at << ": the first data bit's first sample";
-            expect(eq(metaU64(record, "sequence"), k)) << at;
-            expect(eq(metaFloat(record, "sample_rate"), 2.0e6F)) << at;
-            expect(eq(metaFloat(record, "preamble_strong"), 1.F)) << at;
-            expect(eq(metaFloat(record, "preamble_weak"), 0.F)) << at;
+            const bool    same   = record.signal_values == octetsOf(kPublished[k]) && record.signal_names == std::vector<std::string>{"payload"} && record.extents.at(0) == 14 && record.timestamp == 0                                            //
+                              && metaString(record, "trigger_name") == "mode_s" && metaString(record, "protocol") == "mode_s" && metaSize(record, "mode_s_format") == 17U && metaSize(record, "crc_remainder") == 0U && metaBool(record, "crc_ok") //
+                              && metaU64(record, "sample_start") == starts[k] + 16UZ && metaU64(record, "sequence") == k && metaFloat(record, "sample_rate") == 2.0e6F && metaFloat(record, "preamble_strong") == 1.F && metaFloat(record, "preamble_weak") == 0.F;
+            if (!same) {
+                std::format_to(std::back_inserter(differs), " {}", k);
+            }
         }
+        expect(records.size() == 5UZ && differs.empty()) << std::format("{} records; the frames that differ from their publication:{}", records.size(), differs);
     };
 
     "both gates are real: the preamble's shape and the parity"_test = [] {
@@ -656,22 +650,24 @@ const boost::ut::suite<"ppm framer"> ppmFramerTests = [] {
 
     "the rate sets the slot width, and a rate that is not a whole slot is refused"_test = [] {
         const std::vector<std::uint8_t> anchor = octetsOf(kAnchor);
+        std::string                     misread;
         for (const std::size_t slot : {2UZ, 4UZ}) {
             const float               rate    = 2.0e6F * static_cast<float>(slot);
             const std::vector<Record> records = scheduled(render(std::span<const std::uint8_t>(anchor), slot), modeSSettings(rate));
-            const auto                at      = std::format("{} samples a slot", slot);
-            expect(eq(records.size(), 1UZ)) << at;
-            if (records.size() == 1UZ) {
-                expect(that % (records[0UZ].signal_values == anchor)) << at;
-                expect(eq(metaU64(records[0UZ], "sample_start"), 16UZ * slot)) << at;
-                expect(eq(metaFloat(records[0UZ], "sample_rate"), rate)) << at;
+            if (records.size() != 1UZ || records[0UZ].signal_values != anchor || metaU64(records[0UZ], "sample_start") != 16UZ * slot || metaFloat(records[0UZ], "sample_rate") != rate) {
+                std::format_to(std::back_inserter(misread), " {}", slot);
             }
         }
+        expect(misread.empty()) << std::format("the anchor is not one record at sample_start 16 slots in at samples a slot of:{}", misread);
 
+        std::string admitted;
         for (const float rate : {2.4e6F, 3.0e6F, 0.F}) {
             MagFramer block = MagFramer(modeSSettings(rate));
-            expect(!block.check({}).has_value()) << std::format("{} Hz is not an even multiple of 1 MHz", rate);
+            if (block.check({}).has_value()) {
+                std::format_to(std::back_inserter(admitted), " {}", rate);
+            }
         }
+        expect(admitted.empty()) << std::format("rates that are not an even multiple of 1 MHz, admitted:{}", admitted);
         MagFramer bare = MagFramer({{"sample_rate", 2.0e6F}});
         expect(!bare.check({}).has_value()) << "profile is required and has no default";
 

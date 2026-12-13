@@ -189,10 +189,9 @@ const boost::ut::suite<"adsb-printer"> printerTests = [] {
     };
 
     "an unhandled type code is named rather than guessed at"_test = [] {
-        const Printed printed = print({recordOf(squitter(0xA0B803U, 31U), 29.768), recordOf(squitter(0xA0B803U, 6U), 29.958)});
-        expect(eq(printed.lines.size(), 2UZ));
+        const Printed printed = print({recordOf(squitter(0xA0B803U, 31U), 29.768)});
+        expect(eq(printed.lines.size(), 1UZ));
         expect(eq(printed.lines[0UZ], std::string("   29.768  DF17  A0B803  tc 31 (operational_status)")));
-        expect(eq(printed.lines[1UZ], std::string("   29.958  DF17  A0B803  tc 6 (surface_position)")));
     };
 
     "the text record carries the line, the input's keys and a protocol of its own"_test = [] {

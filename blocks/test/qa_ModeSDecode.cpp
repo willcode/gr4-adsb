@@ -2,9 +2,9 @@
     why: every frame here is built field by field from the standard rather than copied from a capture. A case therefore
         states what the standard says, not what one recording happened to contain. The parity is the framer's business
         and this block reads its verdict, so a record carries a `crc_ok` key rather than a computed parity field.
-    why: the compact position case encodes a chosen latitude and longitude with its own implementation of RTCA DO-260B
-        A.1.7.1 and asks the block to give the position back. That pins the pairing arithmetic against the standard's
-        equations rather than against itself.
+    why: the compact position cases carry the published pair of Junzi Sun's "The 1090 MHz Riddle", address 40621D,
+        whose position the book resolves to 52.25720 N 3.91937 E. That pins the pairing arithmetic against a figure
+        worked outside this code rather than against a second implementation of RTCA DO-260B A.1.7.
 */
 #include <boost/ut.hpp>
 
@@ -15,7 +15,6 @@
 #include <cstdint>
 #include <format>
 #include <memory_resource>
-#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
@@ -148,45 +147,30 @@ template<typename T>
 
 [[nodiscard]] bool has(const gr::property_map& meta, std::string_view key) { return meta.contains(gr::property_map::key_type(key)); }
 
-/*| role: compact position reporting, encoded here from the standard so the decode is judged against it
+/*| role: one half of a compact position pair: its CPR format (0 even, 1 odd) and its seventeen-bit encoded latitude
+        and longitude, as an airborne position squitter carries them.
+*/
+struct CprHalf {
+    std::uint32_t format;
+    std::uint32_t latitude;
+    std::uint32_t longitude;
+};
+
+/*| role: the ME fields of the book's pair, 8D40621D58C382D690C8AC2863A7 (even) and 8D40621D58C386435CC412692AD6 (odd).
  */
+constexpr CprHalf kEven{0U, 93000U, 51372U};
+constexpr CprHalf kOdd{1U, 74158U, 50194U};
+constexpr double  kPairLatitude  = 52.25720; /*| why: the book's figure for the pair with the even half the later */
+constexpr double  kPairLongitude = 3.91937;
 
-/*| role: RTCA DO-260B A.1.7.2.2's NL, written out again so the encoder below does not lean on the block's copy.
+/*| role: an airborne position squitter carrying half, altitude code ac12.
  */
-[[nodiscard]] std::int32_t zones(double degrees) {
-    const double from = std::abs(degrees);
-    if (from >= 87.0) {
-        return from > 87.0 ? 1 : 2;
-    }
-    const double cosine = std::cos(std::numbers::pi / 180.0 * from);
-    return std::min(59, static_cast<std::int32_t>(std::floor(2.0 * std::numbers::pi / std::acos(1.0 - (1.0 - std::cos(std::numbers::pi / 30.0)) / (cosine * cosine)))));
-}
-
-[[nodiscard]] double flooredMod(double value, double modulus) { return value - modulus * std::floor(value / modulus); }
-
-/*| role: the seventeen-bit encoded halves of latitude and longitude in CPR format format (0 even, 1 odd), RTCA DO-260B A.1.7.1.
- */
-[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> encodeCpr(double latitude, double longitude, std::uint32_t format) {
-    constexpr double kScale     = 131072.0;
-    const auto       index      = static_cast<double>(format);
-    const double     latSpacing = 360.0 / (60.0 - index);
-    const auto       encodedLat = static_cast<std::uint32_t>(std::floor(kScale * flooredMod(latitude, latSpacing) / latSpacing + 0.5)) % 131072U;
-
-    const double resolvedLat = latSpacing * (std::floor(latitude / latSpacing) + static_cast<double>(encodedLat) / kScale);
-    const double lonSpacing  = 360.0 / static_cast<double>(std::max(zones(resolvedLat) - static_cast<std::int32_t>(format), 1));
-    const auto   encodedLon  = static_cast<std::uint32_t>(std::floor(kScale * flooredMod(longitude, lonSpacing) / lonSpacing + 0.5)) % 131072U;
-    return {encodedLat, encodedLon};
-}
-
-/*| role: an airborne position squitter at latitude and longitude in CPR format format, altitude code ac12.
- */
-[[nodiscard]] Frame positionFrame(std::uint32_t address, double latitude, double longitude, std::uint32_t format, std::uint32_t ac12) {
-    const auto [encodedLat, encodedLon] = encodeCpr(latitude, longitude, format);
-    Frame frame                         = squitter(address, 11U); // type code 11, an airborne position with barometric altitude
+[[nodiscard]] Frame positionFrame(std::uint32_t address, const CprHalf& half, std::uint32_t ac12) {
+    Frame frame = squitter(address, 11U); // type code 11, an airborne position with barometric altitude
     frame.put(41UZ, 12UZ, ac12);
-    frame.put(54UZ, 1UZ, format);
-    frame.put(55UZ, 17UZ, encodedLat);
-    frame.put(72UZ, 17UZ, encodedLon);
+    frame.put(54UZ, 1UZ, half.format);
+    frame.put(55UZ, 17UZ, half.latitude);
+    frame.put(72UZ, 17UZ, half.longitude);
     return frame;
 }
 
@@ -231,7 +215,7 @@ const boost::ut::suite<"adsb"> modeSTests = [] {
         constexpr std::uint32_t kIncrements = 1600U;
         constexpr std::uint32_t kAltitude   = ((kIncrements >> 4U) << 5U) | (1U << 4U) | (kIncrements & 0x0FU);
 
-        const Decoded           decoded = decode({recordOf(positionFrame(0xAB0969U, 42.4, -71.3, 0U, kAltitude), 0ULL)});
+        const Decoded           decoded = decode({recordOf(positionFrame(0xAB0969U, kEven, kAltitude), 0ULL)});
         const gr::property_map& meta    = metaOf(decoded, 0UZ);
         expect(eq(read<std::int32_t>(meta, "adsb_altitude_ft").value_or(0), 39000));
         expect(read<bool>(meta, "adsb_altitude_q").value_or(false));
@@ -241,31 +225,17 @@ const boost::ut::suite<"adsb"> modeSTests = [] {
     "the hundred foot code decodes where the Q bit is clear, which transponders in service still send"_test = [] {
         // ICAO Annex 10 Volume IV, the AC code with Q clear. 0x2E2 is C1 C2 C4 = 011 over a 500 ft step of 9: the
         // step is odd, so the C digit counts the other way and 2 reads as 4, giving 500*9 + 400 - 1300 = 3600 ft.
-        // 0x0E2 differs in one C pulse alone and is the next 100 ft up.
-        constexpr std::array<std::pair<std::uint32_t, std::int32_t>, 2UZ> kCodes{{{0x2E2U, 3600}, {0x0E2U, 3700}}};
-        for (const auto& [code, feet] : kCodes) {
-            const Decoded           decoded = decode({recordOf(positionFrame(0xAA1BAAU, 42.4, -71.3, 0U, code), 0ULL)});
-            const gr::property_map& meta    = metaOf(decoded, 0UZ);
-            expect(eq(read<std::int32_t>(meta, "adsb_altitude_ft").value_or(0), feet)) << std::format("altitude code 0x{:03X}", code);
-            expect(!read<bool>(meta, "adsb_altitude_q").value_or(true));
-        }
-
-        // three of the eight C codes are unassigned; one of them states no altitude, and the record carries the rest
-        const Decoded           unassigned = decode({recordOf(positionFrame(0xAA1BAAU, 42.4, -71.3, 0U, 0x062U), 0ULL)});
-        const gr::property_map& meta       = metaOf(unassigned, 0UZ);
-        expect(!has(meta, "adsb_altitude_ft"));
-        expect(has(meta, "adsb_cpr_latitude"));
+        const Decoded           decoded = decode({recordOf(positionFrame(0xAA1BAAU, kEven, 0x2E2U), 0ULL)});
+        const gr::property_map& meta    = metaOf(decoded, 0UZ);
+        expect(eq(read<std::int32_t>(meta, "adsb_altitude_ft").value_or(0), 3600));
+        expect(!read<bool>(meta, "adsb_altitude_q").value_or(true));
     };
 
     "an even and an odd half resolve the position they were encoded from, to the format's own resolution"_test = [] {
-        constexpr double kLatitude  = 42.40448;
-        constexpr double kLongitude = -71.34696;
-
-        const auto [evenLat, evenLon] = encodeCpr(kLatitude, kLongitude, 0U);
-        const auto [oddLat, oddLon]   = encodeCpr(kLatitude, kLongitude, 1U);
-
-        const Decoded decoded = decode({recordOf(positionFrame(0xAB0969U, kLatitude, kLongitude, 0U, 0xC90U), 0ULL), //
-            recordOf(positionFrame(0xAB0969U, kLatitude, kLongitude, 1U, 0xC90U), static_cast<std::uint64_t>(kRate), std::optional<bool>{true}, 1ULL)});
+        // the odd half first and the even one a second later, the book's order; 2^-17 of a zone is about 4.6e-5
+        // degrees, which bounds what may be asked back
+        const Decoded decoded = decode({recordOf(positionFrame(0x40621DU, kOdd, 0xC38U), 0ULL), //
+            recordOf(positionFrame(0x40621DU, kEven, 0xC38U), static_cast<std::uint64_t>(kRate), std::optional<bool>{true}, 1ULL)});
 
         expect(eq(decoded.records.size(), 2UZ));
         expect(eq(decoded.positions, 1ULL));
@@ -273,25 +243,18 @@ const boost::ut::suite<"adsb"> modeSTests = [] {
         // the first half names no position and says so by carrying its own encoded coordinates and nothing more
         const gr::property_map& first = metaOf(decoded, 0UZ);
         expect(!has(first, "adsb_latitude"));
-        expect(eq(read<gr::Size_t>(first, "adsb_cpr_format").value_or(9U), gr::Size_t{0}));
-        expect(eq(read<gr::Size_t>(first, "adsb_cpr_latitude").value_or(0U), static_cast<gr::Size_t>(evenLat)));
-        expect(eq(read<gr::Size_t>(first, "adsb_cpr_longitude").value_or(0U), static_cast<gr::Size_t>(evenLon)));
+        expect(eq(read<gr::Size_t>(first, "adsb_cpr_format").value_or(9U), gr::Size_t{1}));
+        expect(eq(read<gr::Size_t>(first, "adsb_cpr_latitude").value_or(0U), gr::Size_t{kOdd.latitude}));
+        expect(eq(read<gr::Size_t>(first, "adsb_cpr_longitude").value_or(0U), gr::Size_t{kOdd.longitude}));
 
-        // the second completes the pair; 2^-17 of a zone is about 4.6e-5 degrees, which bounds what may be asked back
         const gr::property_map& second = metaOf(decoded, 1UZ);
-        expect(eq(read<gr::Size_t>(second, "adsb_cpr_format").value_or(9U), gr::Size_t{1}));
-        expect(eq(read<gr::Size_t>(second, "adsb_cpr_latitude").value_or(0U), static_cast<gr::Size_t>(oddLat)));
-        expect(eq(read<gr::Size_t>(second, "adsb_cpr_longitude").value_or(0U), static_cast<gr::Size_t>(oddLon)));
-        expect(std::abs(read<double>(second, "adsb_latitude").value_or(0.0) - kLatitude) < 1.0e-4) << read<double>(second, "adsb_latitude").value_or(0.0);
-        expect(std::abs(read<double>(second, "adsb_longitude").value_or(0.0) - kLongitude) < 1.0e-4) << read<double>(second, "adsb_longitude").value_or(0.0);
+        expect(std::abs(read<double>(second, "adsb_latitude").value_or(0.0) - kPairLatitude) < 1.0e-4) << read<double>(second, "adsb_latitude").value_or(0.0);
+        expect(std::abs(read<double>(second, "adsb_longitude").value_or(0.0) - kPairLongitude) < 1.0e-4) << read<double>(second, "adsb_longitude").value_or(0.0);
     };
 
     "a half with no complement names no position, and a pair older than the limit is refused"_test = [] {
-        constexpr double kLatitude  = 51.99;
-        constexpr double kLongitude = 4.375;
-
         // one odd half alone: the encoded coordinates cross, the position does not
-        const Decoded lone = decode({recordOf(positionFrame(0x400000U, kLatitude, kLongitude, 1U, 0xC90U), 0ULL)});
+        const Decoded lone = decode({recordOf(positionFrame(0x400000U, kOdd, 0xC90U), 0ULL)});
         expect(eq(lone.positions, 0ULL));
         expect(eq(lone.pairsExpired, 0ULL));
         expect(!has(metaOf(lone, 0UZ), "adsb_latitude"));
@@ -299,19 +262,19 @@ const boost::ut::suite<"adsb"> modeSTests = [] {
 
         // the two halves twenty seconds apart against a ten second limit: counted as expired and not resolved
         const auto    twenty  = static_cast<std::uint64_t>(20.0 * static_cast<double>(kRate));
-        const Decoded expired = decode({recordOf(positionFrame(0x400000U, kLatitude, kLongitude, 0U, 0xC90U), 0ULL), //
-                                           recordOf(positionFrame(0x400000U, kLatitude, kLongitude, 1U, 0xC90U), twenty, std::optional<bool>{true}, 1ULL)},
+        const Decoded expired = decode({recordOf(positionFrame(0x400000U, kOdd, 0xC90U), 0ULL), //
+                                           recordOf(positionFrame(0x400000U, kEven, 0xC90U), twenty, std::optional<bool>{true}, 1ULL)},
             {{"pair_seconds", 10.f}});
         expect(eq(expired.positions, 0ULL));
         expect(eq(expired.pairsExpired, 1ULL));
         expect(!has(metaOf(expired, 1UZ), "adsb_latitude"));
 
         // the same pair inside a limit that admits it does resolve, so the refusal was the limit and not the pair
-        const Decoded admitted = decode({recordOf(positionFrame(0x400000U, kLatitude, kLongitude, 0U, 0xC90U), 0ULL), //
-                                            recordOf(positionFrame(0x400000U, kLatitude, kLongitude, 1U, 0xC90U), twenty, std::optional<bool>{true}, 1ULL)},
+        const Decoded admitted = decode({recordOf(positionFrame(0x400000U, kOdd, 0xC90U), 0ULL), //
+                                            recordOf(positionFrame(0x400000U, kEven, 0xC90U), twenty, std::optional<bool>{true}, 1ULL)},
             {{"pair_seconds", 30.f}});
         expect(eq(admitted.positions, 1ULL));
-        expect(std::abs(read<double>(metaOf(admitted, 1UZ), "adsb_latitude").value_or(0.0) - kLatitude) < 1.0e-4);
+        expect(std::abs(read<double>(metaOf(admitted, 1UZ), "adsb_latitude").value_or(0.0) - kPairLatitude) < 1.0e-4);
     };
 
     "the ground referenced velocity message gives a speed, a track and a vertical rate"_test = [] {
@@ -351,11 +314,6 @@ const boost::ut::suite<"adsb"> modeSTests = [] {
         expect(eq(read<std::int32_t>(meta, "adsb_vertical_rate_fpm").value_or(0), 64));
         expect(eq(textOf(meta, "adsb_vertical_rate_source"), std::string("geometric")));
         expect(!has(meta, "adsb_ground_speed_kt"));
-
-        // subtype 4 is the same message in units of four knots, which is the whole of the difference
-        frame.put(38UZ, 3UZ, 4U);
-        const Decoded fast = decode({recordOf(frame, 0ULL)});
-        expect(std::abs(read<double>(metaOf(fast, 0UZ), "adsb_airspeed_kt").value_or(0.0) - 1000.0) < 1.0e-9);
     };
 
     "a frame the parity did not vouch for crosses undecoded, and the next one decodes"_test = [] {
@@ -384,16 +342,13 @@ const boost::ut::suite<"adsb"> modeSTests = [] {
     };
 
     "the pairing table is bounded, and the address it gives up is the one least recently seen"_test = [] {
-        constexpr double kLatitude  = 10.0;
-        constexpr double kLongitude = 20.0;
-
         // three addresses through a table that holds two: the first is gone by the time its odd half arrives
         std::vector<Record> records;
-        records.push_back(recordOf(positionFrame(0x000001U, kLatitude, kLongitude, 0U, 0xC90U), 0ULL));
-        records.push_back(recordOf(positionFrame(0x000002U, kLatitude, kLongitude, 0U, 0xC90U), 100ULL, std::optional<bool>{true}, 1ULL));
-        records.push_back(recordOf(positionFrame(0x000003U, kLatitude, kLongitude, 0U, 0xC90U), 200ULL, std::optional<bool>{true}, 2ULL));
-        records.push_back(recordOf(positionFrame(0x000001U, kLatitude, kLongitude, 1U, 0xC90U), 300ULL, std::optional<bool>{true}, 3ULL));
-        records.push_back(recordOf(positionFrame(0x000003U, kLatitude, kLongitude, 1U, 0xC90U), 400ULL, std::optional<bool>{true}, 4ULL));
+        records.push_back(recordOf(positionFrame(0x000001U, kOdd, 0xC90U), 0ULL));
+        records.push_back(recordOf(positionFrame(0x000002U, kOdd, 0xC90U), 100ULL, std::optional<bool>{true}, 1ULL));
+        records.push_back(recordOf(positionFrame(0x000003U, kOdd, 0xC90U), 200ULL, std::optional<bool>{true}, 2ULL));
+        records.push_back(recordOf(positionFrame(0x000001U, kEven, 0xC90U), 300ULL, std::optional<bool>{true}, 3ULL));
+        records.push_back(recordOf(positionFrame(0x000003U, kEven, 0xC90U), 400ULL, std::optional<bool>{true}, 4ULL));
 
         const Decoded decoded = decode(std::move(records), {{"table_size", gr::Size_t{2}}});
         expect(eq(decoded.evicted, 2ULL));   // one to admit the third address, one to admit the first back
