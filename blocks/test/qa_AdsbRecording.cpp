@@ -7,6 +7,7 @@
         for and exits 77, which CTest counts as a skip.
     measured: 60.7 million samples through eight blocks in 1.1 s (ctest, Release build, i7-12700H).
     why: the CTest timeout of 300 s and the graph's own 240 s watchdog are margin for a slower machine.
+    why: the expected lines are this chain's own output over the capture, recorded once, and show drift from it only.
 */
 #include <algorithm>
 #include <array>
