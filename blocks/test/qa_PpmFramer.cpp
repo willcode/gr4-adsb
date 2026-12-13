@@ -181,11 +181,10 @@ struct Framed {
 };
 
 /*| role: drives the block over input in windows of chunk samples, with tags planted at absolute offsets.
-    why: room is the records the sink offers per call. A false connected drives the block with its output port left
-        unconnected, as a graph does when nothing is wired to `out`.
+    why: room is the records the sink offers per call.
 */
 template<typename T>
-[[nodiscard]] Framed feed(PpmFramer<T>& block, std::span<const T> input, std::size_t chunk = 0UZ, std::span<const gr::Tag> tags = {}, std::size_t room = 64UZ, bool connected = true) {
+[[nodiscard]] Framed feed(PpmFramer<T>& block, std::span<const T> input, std::size_t chunk = 0UZ, std::span<const gr::Tag> tags = {}, std::size_t room = 64UZ) {
     Framed              result;
     const std::size_t   stride = chunk == 0UZ ? std::max(input.size(), 1UZ) : chunk;
     std::vector<Record> scratch(room);
@@ -196,7 +195,7 @@ template<typename T>
         const auto        last  = std::ranges::lower_bound(tags, base + count, std::ranges::less{}, &gr::Tag::index);
 
         InputSpan<T>       inSpan(input.subspan(base, count), base, std::span<const gr::Tag>(first, last));
-        OutputSpan<Record> outSpan(connected ? std::span<Record>(scratch) : std::span<Record>{}, 0UZ, nullptr, connected);
+        OutputSpan<Record> outSpan(std::span<Record>(scratch), 0UZ, nullptr, true);
         std::ignore = block.processBulk(inSpan, outSpan);
         for (std::size_t k = 0UZ; k < outSpan.count; ++k) {
             result.records.push_back(std::move(scratch[k]));
@@ -473,24 +472,6 @@ const boost::ut::suite<"ppm framer"> ppmFramerTests = [] {
         expect(eq(framed.published, 1ULL));
         expect(eq(framed.samples, stream.size()));
         expect(eq(framed.tailDropped, std::uint64_t{37})) << "the positions whose window never completed are dropped and counted";
-    };
-
-    "an unconnected output scans and counts, and does not hoard the stream"_test = [] {
-        const std::vector<std::uint8_t> anchor = octetsOf(kAnchor);
-        std::vector<float>              stream;
-        appendZeros(stream, 3UZ);
-        append(stream, render(std::span<const std::uint8_t>(anchor)));
-        appendZeros(stream, 37UZ);
-
-        MagFramer    block = make<MagFramer>(modeSSettings());
-        const Framed seen  = feed(block, std::span<const float>(stream), 13UZ, {}, 64UZ, false);
-        expect(eq(seen.records.size(), 0UZ)) << "nothing is written where nothing is connected";
-        expect(eq(seen.samples, stream.size()));
-        expect(eq(seen.nominations, 1ULL)) << "the scan runs whether or not anyone reads it";
-        expect(eq(seen.admitted, 1ULL));
-        expect(eq(seen.published, 1ULL));
-        expect(eq(seen.held, 37UZ)) << "only the positions whose window never completed stay in the working buffer";
-        expect(eq(seen.tailDropped, std::uint64_t{37}));
     };
 
     "the working buffer is bounded when the sink stops taking records"_test = [] {

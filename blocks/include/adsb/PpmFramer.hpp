@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -98,8 +97,8 @@ GR_REGISTER_BLOCK(adsb::PpmFramer, [T], [ float, std::complex<float> ])
     verified-by: qa_PpmFramer "a settings change mid-stream keeps sample_start and tags on the stream's index"
     contract: the counters are complete after every processBulk() call. n_samples counts samples consumed;
         n_candidates positions that passed the coarse test; n_nominations positions that passed threshold;
-        n_admitted, n_crc_failed and n_short_format the scanner's outcomes; n_published records produced, also while
-        out is unconnected; n_tags_dropped tags in no published frame, those still held included; n_rate_refused the
+        n_admitted, n_crc_failed and n_short_format the scanner's outcomes; n_published records published;
+        n_tags_dropped tags in no published frame, those still held included; n_rate_refused the
         refused rate tags; n_tail_dropped samples whose window never completed, those still held included;
         n_overrun_dropped samples dropped at the working buffer's bound. They are Status values: a host reads them
         with get(), the block's own thread through status.
@@ -312,8 +311,7 @@ that bound are dropped and counted, oldest first.
             outSpan.publish(0UZ);
             return work::Status::ERROR;
         }
-        const bool        outConnected = outSpan.isConnected;
-        const std::size_t room         = outConnected ? outSpan.size() : std::numeric_limits<std::size_t>::max();
+        const std::size_t room = outSpan.size();
         if (room == 0UZ) {
             std::ignore = inSpan.consume(0UZ);
             outSpan.publish(0UZ);
@@ -350,10 +348,7 @@ that bound are dropped and counted, oldest first.
             if (!publish || onOut >= room) {
                 return;
             }
-            DataSet<std::uint8_t> record = buildRecord(frame);
-            if (outConnected) {
-                outSpan[onOut] = std::move(record);
-            }
+            outSpan[onOut] = buildRecord(frame);
             ++onOut;
             ++status.n_published;
         };
@@ -421,7 +416,7 @@ that bound are dropped and counted, oldest first.
         const auto fail = [&](gr::Error error) {
             this->emitErrorMessage("processBulk", std::move(error));
             std::ignore = inSpan.consume(inSpan.size());
-            outSpan.publish(outConnected ? onOut : 0UZ);
+            outSpan.publish(onOut);
             return work::Status::ERROR;
         };
 
@@ -485,7 +480,7 @@ that bound are dropped and counted, oldest first.
 
         const std::size_t consumed = inSpan.size();
         std::ignore                = inSpan.consume(consumed);
-        outSpan.publish(outConnected ? onOut : 0UZ);
+        outSpan.publish(onOut);
         return consumed == 0UZ && onOut == 0UZ ? work::Status::INSUFFICIENT_INPUT_ITEMS : work::Status::OK;
     }
 
