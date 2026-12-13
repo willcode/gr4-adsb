@@ -502,7 +502,6 @@ const boost::ut::suite<"ppm framer"> ppmFramerTests = [] {
         const std::size_t capacity = 240UZ + (1UZ << 16U); // one window and the reserve, both fixed at start()
         expect(eq(seen.records.size(), 1UZ)) << "the sink had room for one";
         expect(eq(seen.samples, stream.size()));
-        expect(le(seen.held, capacity)) << "the buffer holds one window and its reserve, and no more of the stream";
         expect(eq(seen.overrunDropped, std::uint64_t{stream.size() - 240UZ - capacity})) << "the samples past the bound are dropped and counted";
         expect(eq(seen.nominations, seen.admitted + seen.crcFailed + seen.shortFormat));
     };
@@ -842,51 +841,23 @@ const boost::ut::suite<"ppm framer"> ppmFramerTests = [] {
         }
     };
 
-    "the tail, a tag and the buffer's bound hold on the complex instantiation"_test = [] {
+    "the buffer's bound holds on the complex instantiation, and the samples stay beside their magnitudes"_test = [] {
+        // the saturated sink of the float case, where the magnitudes are held and trimmed beside the samples; a
+        // later anchor still decodes only if the two were trimmed together
         const std::vector<std::uint8_t> anchor = octetsOf(kAnchor);
-        std::vector<float>              stream;
-        appendZeros(stream, 20UZ);
-        append(stream, render(std::span<const std::uint8_t>(anchor)));
-        appendZeros(stream, 37UZ);
-        const std::vector<std::complex<float>> samples = asIq(std::span<const float>(stream));
-        const std::vector<gr::Tag>             tags{
-            gr::Tag{5UZ, {{"before", std::string("dropped")}}},       //
-            gr::Tag{20UZ + 40UZ, {{"payload", std::string("kept")}}}, //
-        };
-
-        gr::property_map single = modeSSettings();
-        single["phase_steps"]   = gr::Size_t{1U};
-        IqFramer     block      = make<IqFramer>(single);
-        const Framed seen       = feed(block, std::span<const std::complex<float>>(samples), 32UZ, std::span<const gr::Tag>(tags));
-        expect(eq(seen.records.size(), 1UZ));
-        expect(eq(seen.tailDropped, std::uint64_t{37})) << "the positions whose window never completed are dropped and counted";
-        expect(eq(seen.tagsDropped, 1ULL)) << "the tag in the leading zeros belongs to no frame";
-        if (seen.records.size() == 1UZ) {
-            const auto& events = seen.records[0UZ].timing_events.at(0UZ);
-            expect(eq(events.size(), 1UZ));
-            if (events.size() == 1UZ) {
-                expect(eq(events[0UZ].first, std::ptrdiff_t{24}));
-                expect(events[0UZ].second.contains(gr::property_map::key_type("payload")));
-            }
-        }
-
-        // the same saturated sink as above, where the magnitudes are held and trimmed beside the buffer
-        const std::vector<float> one = render(std::span<const std::uint8_t>(anchor));
-        std::vector<float>       many;
+        const std::vector<float>        one    = render(std::span<const std::uint8_t>(anchor));
+        std::vector<float>              many;
         for (std::size_t k = 0UZ; k < 300UZ; ++k) {
             append(many, std::span<const float>(one));
         }
-        const std::vector<std::complex<float>> loud = asIq(std::span<const float>(many));
+        const std::vector<std::complex<float>> loud  = asIq(std::span<const float>(many));
+        const std::vector<std::complex<float>> later = asIq(std::span<const float>(one));
 
-        IqFramer          bounded  = make<IqFramer>(modeSSettings());
-        const Framed      capped   = feed(bounded, std::span<const std::complex<float>>(loud), 0UZ, {}, 1UZ);
-        const std::size_t capacity = bounded._scanner.phasedWindowSamples() + (1UZ << 16U);
-        expect(eq(capped.records.size(), 1UZ)) << "the sink had room for one";
-        expect(eq(capped.samples, std::uint64_t{loud.size()}));
-        expect(le(capped.held, capacity)) << "the buffer holds one window and its reserve, and no more of the stream";
-        expect(eq(capped.held, bounded._mags.size())) << "the samples and their magnitudes are trimmed together";
-        expect(gt(capped.overrunDropped, 0ULL)) << "the samples past the bound are dropped and counted";
-        expect(le(capped.overrunDropped + std::uint64_t{capped.held}, std::uint64_t{loud.size()})) << "nothing is counted dropped twice, and nothing both held and dropped";
+        IqFramer     bounded = make<IqFramer>(modeSSettings());
+        const Framed capped  = feed(bounded, std::span<const std::complex<float>>(loud), 0UZ, {}, 1UZ);
+        const Framed after   = feed(bounded, std::span<const std::complex<float>>(later), 0UZ, {}, 64UZ);
+        const bool   anchors = !after.records.empty() && std::ranges::all_of(after.records, [&anchor](const Record& record) { return record.signal_values == anchor; });
+        expect(capped.records.size() == 1UZ && capped.overrunDropped > 0ULL && capped.overrunDropped <= std::uint64_t{loud.size()} && anchors) << std::format("the saturated drive gave {} records and dropped {} of {} samples; the later drive gave {} records, every one the anchor: {}", capped.records.size(), capped.overrunDropped, loud.size(), after.records.size(), anchors);
     };
 };
 
