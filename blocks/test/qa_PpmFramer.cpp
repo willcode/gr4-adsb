@@ -1,3 +1,8 @@
+/*| role: tests the pulse-position framer block.
+    why: the scanner the block runs on is the blocks library's, and its test, qa_Ppm.cpp, holds the parity, the
+        length rule, the sub-sample search and the plain decision. The cases here hold what the block adds: chunking,
+        the working buffer and its bound, the publish rules, the rate, tags and settings changes, and sample_phase.
+*/
 #include <boost/ut.hpp>
 
 #include <algorithm>

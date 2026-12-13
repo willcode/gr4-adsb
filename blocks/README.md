@@ -146,12 +146,12 @@ consumer uses it.
 ## Tests
 
 `test/qa_ModeSDecode` builds every frame field by field from the standard, so a case states what
-the standard says and not what one capture happened to hold. The compact position case encodes a
-chosen latitude and longitude with its own implementation of the standard's encoder and asks the
-block for the position back, judging the pairing arithmetic against the equations rather than
-against itself. `test/qa_AdsbPrinter` asserts the lines the pair renders, because the
+the standard says and not what one capture happened to hold. The compact position cases carry the
+published pair of Junzi Sun's "The 1090 MHz Riddle" and ask the block for the book's position,
+judging the pairing arithmetic against a figure worked outside this code. `test/qa_AdsbPrinter` asserts the lines the pair renders, because the
 line is the printer's whole contract. `test/qa_PpmFramer` drives the framer over synthetic
-magnitude streams built from the standard's preamble and chip timing.
+magnitude streams built from the standard's preamble and chip timing; the scanner beneath it is held
+by the blocks library's `qa_Ppm.cpp`.
 
 `test/qa_AdsbRecording` replays a recorded 1090 MHz capture from `GR4_RECORDINGS_DIR` through
 the chain from a file source to the printer, checking the three lines the capture decodes to. It

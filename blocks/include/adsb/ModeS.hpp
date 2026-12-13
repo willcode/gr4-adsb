@@ -486,7 +486,7 @@ frame's octets, so a record crosses a process whole.
             four carry the same vertical rate, in units of 64 ft/min.
         origin: RTCA DO-260B 2.2.3.2.
         verified-by: qa_ModeSDecode "the ground referenced velocity message gives a speed, a track and a vertical rate"
-        verified-by: qa_ModeSDecode "the air referenced velocity message gives an airspeed and a heading, and the supersonic subtype scales both"
+        verified-by: qa_ModeSDecode "the air referenced velocity message gives an airspeed and a heading"
     */
     void readAirborneVelocity(std::span<const std::uint8_t> frame, property_map& meta) {
         const std::uint32_t subtype = detail::field(frame, 38UZ, 3UZ);

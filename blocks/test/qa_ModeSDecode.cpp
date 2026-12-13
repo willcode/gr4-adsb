@@ -298,7 +298,7 @@ const boost::ut::suite<"adsb"> modeSTests = [] {
         expect(!has(meta, "adsb_airspeed_kt"));
     };
 
-    "the air referenced velocity message gives an airspeed and a heading, and the supersonic subtype scales both"_test = [] {
+    "the air referenced velocity message gives an airspeed and a heading"_test = [] {
         Frame frame = squitter(0xA9A901U, 19U);
         frame.put(38UZ, 3UZ, 3U);                                       // subtype 3, air referenced, subsonic
         frame.put(46UZ, 1UZ, 1U).put(47UZ, 10UZ, 256U);                 // heading available, a quarter turn from north
