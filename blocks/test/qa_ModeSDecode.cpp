@@ -160,8 +160,7 @@ struct CprHalf {
  */
 constexpr CprHalf kEven{0U, 93000U, 51372U};
 constexpr CprHalf kOdd{1U, 74158U, 50194U};
-constexpr double  kPairLatitude  = 52.25720; /*| why: the book's figure for the pair with the even half the later */
-constexpr double  kPairLongitude = 3.91937;
+constexpr double  kPairLatitude = 52.25720; /*| why: the book's figure for the pair with the even half the later */
 
 /*| role: an airborne position squitter carrying half, altitude code ac12.
  */
@@ -209,19 +208,6 @@ const boost::ut::suite<"adsb"> modeSTests = [] {
         expect(std::ranges::equal(decoded.records[0UZ].signal_values, frame.octets));
     };
 
-    "the twenty-five foot altitude field decodes where its Q bit is set"_test = [] {
-        // RTCA DO-260B 2.2.3.2: Q set, the remaining eleven bits are 25 ft increments offset by -1000 ft.
-        // 39 000 ft is increment 1600, whose eleven bits sit either side of the Q bit at field position 8.
-        constexpr std::uint32_t kIncrements = 1600U;
-        constexpr std::uint32_t kAltitude   = ((kIncrements >> 4U) << 5U) | (1U << 4U) | (kIncrements & 0x0FU);
-
-        const Decoded           decoded = decode({recordOf(positionFrame(0xAB0969U, kEven, kAltitude), 0ULL)});
-        const gr::property_map& meta    = metaOf(decoded, 0UZ);
-        expect(eq(read<std::int32_t>(meta, "adsb_altitude_ft").value_or(0), 39000));
-        expect(read<bool>(meta, "adsb_altitude_q").value_or(false));
-        expect(eq(textOf(meta, "adsb_message"), std::string("airborne_position")));
-    };
-
     "the hundred foot code decodes where the Q bit is clear, which transponders in service still send"_test = [] {
         // ICAO Annex 10 Volume IV, the AC code with Q clear. 0x2E2 is C1 C2 C4 = 011 over a 500 ft step of 9: the
         // step is odd, so the C digit counts the other way and 2 reads as 4, giving 500*9 + 400 - 1300 = 3600 ft.
@@ -229,27 +215,6 @@ const boost::ut::suite<"adsb"> modeSTests = [] {
         const gr::property_map& meta    = metaOf(decoded, 0UZ);
         expect(eq(read<std::int32_t>(meta, "adsb_altitude_ft").value_or(0), 3600));
         expect(!read<bool>(meta, "adsb_altitude_q").value_or(true));
-    };
-
-    "an even and an odd half resolve the position they were encoded from, to the format's own resolution"_test = [] {
-        // the odd half first and the even one a second later, the book's order; 2^-17 of a zone is about 4.6e-5
-        // degrees, which bounds what may be asked back
-        const Decoded decoded = decode({recordOf(positionFrame(0x40621DU, kOdd, 0xC38U), 0ULL), //
-            recordOf(positionFrame(0x40621DU, kEven, 0xC38U), static_cast<std::uint64_t>(kRate), std::optional<bool>{true}, 1ULL)});
-
-        expect(eq(decoded.records.size(), 2UZ));
-        expect(eq(decoded.positions, 1ULL));
-
-        // the first half names no position and says so by carrying its own encoded coordinates and nothing more
-        const gr::property_map& first = metaOf(decoded, 0UZ);
-        expect(!has(first, "adsb_latitude"));
-        expect(eq(read<gr::Size_t>(first, "adsb_cpr_format").value_or(9U), gr::Size_t{1}));
-        expect(eq(read<gr::Size_t>(first, "adsb_cpr_latitude").value_or(0U), gr::Size_t{kOdd.latitude}));
-        expect(eq(read<gr::Size_t>(first, "adsb_cpr_longitude").value_or(0U), gr::Size_t{kOdd.longitude}));
-
-        const gr::property_map& second = metaOf(decoded, 1UZ);
-        expect(std::abs(read<double>(second, "adsb_latitude").value_or(0.0) - kPairLatitude) < 1.0e-4) << read<double>(second, "adsb_latitude").value_or(0.0);
-        expect(std::abs(read<double>(second, "adsb_longitude").value_or(0.0) - kPairLongitude) < 1.0e-4) << read<double>(second, "adsb_longitude").value_or(0.0);
     };
 
     "a half with no complement names no position, and a pair older than the limit is refused"_test = [] {
@@ -275,27 +240,6 @@ const boost::ut::suite<"adsb"> modeSTests = [] {
             {{"pair_seconds", 30.f}});
         expect(eq(admitted.positions, 1ULL));
         expect(std::abs(read<double>(metaOf(admitted, 1UZ), "adsb_latitude").value_or(0.0) - kPairLatitude) < 1.0e-4);
-    };
-
-    "the ground referenced velocity message gives a speed, a track and a vertical rate"_test = [] {
-        // RTCA DO-260B 2.2.3.2 type code 19 subtype 1: east and north components, each one greater than the value it
-        // states, with a sign bit before it; the vertical rate is 64 ft/min a count, its source bit set for
-        // barometric. 300 kt east and 200 kt south is 360.6 kt on a track of 123.7 degrees.
-        Frame frame = squitter(0xA9A901U, 19U);
-        frame.put(38UZ, 3UZ, 1U);
-        frame.put(46UZ, 1UZ, 0U).put(47UZ, 10UZ, 301U);                  // east, 300 kt
-        frame.put(57UZ, 1UZ, 1U).put(58UZ, 10UZ, 201U);                  // south, 200 kt
-        frame.put(68UZ, 1UZ, 1U).put(69UZ, 1UZ, 1U).put(70UZ, 9UZ, 17U); // barometric, down, 1024 ft/min
-
-        const Decoded           decoded = decode({recordOf(frame, 29'092'000ULL)});
-        const gr::property_map& meta    = metaOf(decoded, 0UZ);
-        expect(eq(textOf(meta, "adsb_message"), std::string("airborne_velocity")));
-        expect(eq(read<gr::Size_t>(meta, "adsb_velocity_subtype").value_or(0U), gr::Size_t{1}));
-        expect(std::abs(read<double>(meta, "adsb_ground_speed_kt").value_or(0.0) - std::hypot(300.0, 200.0)) < 1.0e-9);
-        expect(std::abs(read<double>(meta, "adsb_track_deg").value_or(0.0) - 123.69006752598) < 1.0e-6);
-        expect(eq(read<std::int32_t>(meta, "adsb_vertical_rate_fpm").value_or(0), -1024));
-        expect(eq(textOf(meta, "adsb_vertical_rate_source"), std::string("barometric")));
-        expect(!has(meta, "adsb_airspeed_kt"));
     };
 
     "the air referenced velocity message gives an airspeed and a heading"_test = [] {

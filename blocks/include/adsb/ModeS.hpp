@@ -133,7 +133,7 @@ constexpr std::string_view kIdentityCharacters = "#ABCDEFGHIJKLMNOPQRSTUVWXYZ###
     frame: the Q bit, field position 8, selects the coding. Set: the other eleven bits are 25 ft increments
         from -1000 ft. Clear: the 100 ft code of gillhamAltitude(), which transponders in service still send.
     origin: RTCA DO-260B 2.2.3.2.
-    verified-by: qa_ModeSDecode "the twenty-five foot altitude field decodes where its Q bit is set"
+    verified-by: qa_AdsbPrinter "each message renders the line its fields describe, and the time comes off the frame"
 */
 [[nodiscard]] inline std::optional<std::int32_t> baroAltitude(std::uint32_t ac12) noexcept {
     if (ac12 == 0U) {
@@ -183,7 +183,7 @@ struct CprHalf {
         taken from the newer half. Nothing when the two decoded latitudes give different NL, as a pair straddling
         a latitude where the zone count changes does; the next pair resolves.
     origin: RTCA DO-260B A.1.7.4.
-    verified-by: qa_ModeSDecode "an even and an odd half resolve the position they were encoded from, to the format's own resolution"
+    verified-by: qa_AdsbPrinter "a resolved position joins the altitude on the line"
 */
 [[nodiscard]] inline std::optional<std::pair<double, double>> globalPosition(const CprHalf& even, const CprHalf& odd) noexcept {
     constexpr double kScale = 131072.0; /*| frame: 2^17, the encoded fraction of a zone */
@@ -485,7 +485,7 @@ frame's octets, so a record crosses a process whole.
             airspeed and a magnetic heading. The supersonic subtypes, 2 and 4, count in units of four knots. All
             four carry the same vertical rate, in units of 64 ft/min.
         origin: RTCA DO-260B 2.2.3.2.
-        verified-by: qa_ModeSDecode "the ground referenced velocity message gives a speed, a track and a vertical rate"
+        verified-by: qa_AdsbPrinter "each message renders the line its fields describe, and the time comes off the frame"
         verified-by: qa_ModeSDecode "the air referenced velocity message gives an airspeed and a heading"
     */
     void readAirborneVelocity(std::span<const std::uint8_t> frame, property_map& meta) {

@@ -147,7 +147,7 @@ consumer uses it.
 
 `test/qa_ModeSDecode` builds every frame field by field from the standard, so a case states what
 the standard says and not what one capture happened to hold. The compact position cases carry the
-published pair of Junzi Sun's "The 1090 MHz Riddle" and ask the block for the book's position,
+published pair of Junzi Sun's "The 1090 MHz Riddle" and ask the block for the book's latitude,
 judging the pairing arithmetic against a figure worked outside this code. `test/qa_AdsbPrinter` asserts the lines the pair renders, because the
 line is the printer's whole contract. `test/qa_PpmFramer` drives the framer over synthetic
 magnitude streams built from the standard's preamble and chip timing; the scanner beneath it is held

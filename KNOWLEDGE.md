@@ -89,8 +89,9 @@ never assigns a member of `settings`.
 
 - **Decode another ME message.** `ModeS.hpp`: add its name to `detail::messageOf`, a branch in
   `readExtendedSquitter` writing `adsb_*` keys, the reader beside the others. `AdsbPrinter.hpp`:
-  a branch in `detailOf`. Tests: a case in `qa_ModeSDecode.cpp` built from the standard's bit numbers
-  with `Frame::put`, and a line case in `qa_AdsbPrinter.cpp`.
+  a branch in `detailOf`. Tests: a line case in `qa_AdsbPrinter.cpp`, which runs the decoder, and a
+  case in `qa_ModeSDecode.cpp` built from the standard's bit numbers with `Frame::put` for the keys
+  the line does not show.
 - **Change the rate rule or the framing.** `PpmFramer::slotsFor` is the one rate rule; the program's
   command-line check calls it. The framing constants live in core's `Ppm.hpp`, not here.
 - **Add a front end.** A graph file in `graphs/` (copy `adsb-hackrf.yaml`) or a branch in
